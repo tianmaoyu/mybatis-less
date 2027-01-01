@@ -79,6 +79,54 @@ class MapperTest {
                 .onWrite("id", () -> 1L).build().snapshot(model));
     }
 
+    @Table("sparse_item")
+    public static class SparseItem {
+        @Id(generated = true) public Long id;
+        public Long createId;
+        public String label;
+    }
+
+    public interface SparseMapper extends LessMapper<SparseItem, Long> {
+        java.util.concurrent.atomic.AtomicLong ACTOR = new java.util.concurrent.atomic.AtomicLong();
+        FillRules POLICY = FillRules.builder()
+                .onInsert("create_id", ACTOR::get)
+                .onWrite("grid_name", () -> { throw new AssertionError("No grid on this table"); })
+                .onWrite("grid_time", () -> { throw new AssertionError("No grid on this table"); })
+                .build();
+        @Override default FillRules fillRules() { return POLICY; }
+    }
+
+    @Test void sparseTableUsesTheCurrentActorAndOmitsGeneratedKey() {
+        Configuration cfg = config();
+        cfg.addMapper(SparseMapper.class);
+        var actors = new ArrayList<Long>();
+        SqlSession capture = (SqlSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SqlSession.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getConfiguration")) return cfg;
+                    var sql = cfg.getMappedStatement((String) args[0]).getBoundSql(args[1]);
+                    assertTrue(sql.getSql().startsWith("INSERT INTO sparse_item ("));
+                    assertFalse(sql.getSql().contains("grid_"));
+                    String columns = sql.getSql().split("[()]")[1];
+                    List<String> names = Arrays.asList(columns.split(", "));
+                    assertEquals(Set.of("create_id", "label"), new HashSet<>(names));
+                    var actor = sql.getParameterMappings().get(names.indexOf("create_id"));
+                    actors.add((Long) cfg.newMetaObject(sql.getParameterObject()).getValue(actor.getProperty()));
+                    return 1;
+                });
+        SparseMapper m = cfg.getMapper(SparseMapper.class, capture);
+        SparseItem row = new SparseItem();
+        row.label = "A";
+        row.createId = -1L;
+        SparseMapper.ACTOR.set(12);
+        m.insert(row);
+        SparseMapper.ACTOR.set(34);
+        m.insert(row);
+        assertEquals(List.of(12L, 34L), actors);
+        assertEquals(Long.valueOf(-1L), row.createId);
+        row.id = 9L;
+        assertThrows(IllegalArgumentException.class, () -> m.insert(row));
+    }
+
     @Test void databaseAndXmlWithinOneTransaction() throws Exception {
         String url = System.getenv("LESS_JDBC_URL");
         assumeTrue(url != null && !url.isBlank(), "Specify LESS_JDBC_URL for database integration");

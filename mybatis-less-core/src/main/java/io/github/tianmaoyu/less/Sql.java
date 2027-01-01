@@ -1,0 +1,39 @@
+package io.github.tianmaoyu.less;
+
+import java.util.*;
+import org.apache.ibatis.annotations.Param;
+
+/** Only this package constructs executable statements. */
+public final class Sql {
+    private final String text;
+    private final List<Object> args;
+
+    private Sql(String text, List<Object> args) {
+        this.text = text;
+        this.args = Collections.unmodifiableList(new ArrayList<>(args));
+    }
+
+    public static String provideSql(@Param("s") Sql sql) { return sql.text; }
+    public List<Object> getArgs() { return args; }
+
+    static final class Bind {
+        static final int MAX = 30000;
+        private final List<Object> args = new ArrayList<>();
+        String add(Object value) {
+            if (args.size() >= MAX) throw new IllegalArgumentException("Too many parameters");
+            String path = "#{s.args[" + args.size() + "]}";
+            args.add(value);
+            return path;
+        }
+        String in(Model.Col col, Collection<?> values) {
+            if (values.isEmpty()) return "1 = 0";
+            StringJoiner list = new StringJoiner(", ", col.name() + " IN (", ")");
+            for (Object v : values) {
+                col.check(Objects.requireNonNull(v, "Null IN value"));
+                list.add(add(v));
+            }
+            return list.toString();
+        }
+        Sql finish(String text) { return new Sql(text, args); }
+    }
+}

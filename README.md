@@ -4,7 +4,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 
 只给常用单表操作提供 Lambda 写法。项目原有的 XML、注解 SQL、连接池和事务继续由 MyBatis 与应用管理。运行时只直接依赖 MyBatis。没有通用 Service、字符串 SQL 入口、联表构造器、全局拦截器或额外的连接管理。
 
-[核心模块](mybatis-less-core) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
+[核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
 
 ## 安装
 
@@ -54,22 +54,48 @@ public interface StockMapper extends LessMapper<Stock, Long> {
 
 ```java
 Optional<Stock> stock = mapper.findById(101L);
-Page<Stock> page = mapper.query()
+Page<Stock> page = mapper.select()
     .where(Stock::getWarehouseId).eq(warehouseId)
     .and(Stock::getCode).eqIfPresent(materialCode)
     .and(Stock::getAvailableQty).gt(0)
-    .orderByDesc(Stock::getAvailableQty)
+    .orderBy(Stock::getAvailableQty).desc()
     .page(1, 20);
 
-List<Stock> rows = mapper.query()
-    .select(Stock::getId, Stock::getCode)
+List<Stock> rows = mapper.select(Stock::getId, Stock::getCode)
     .where(Stock::getWarehouseId).eq(warehouseId)
-    .andGroup(g -> g.where(Stock::getCode).like("M-%")
+    .and(g -> g.where(Stock::getCode).like("M-%")
                     .or(Stock::getCode).eq("A-01"))
     .list();
 ```
 
 `one()` 至多读两行，返回 Optional，多行报错。`list()` 查全部匹配行，`exists()` 判断存在，`count()` 返回 long。`page` 先查总数，再按需取记录，`slice` 多取一行判断 hasNext，无需总数。页号从 1 开始，分页自动补主键排序。并发写入时如需总数和数据共用一个快照，应选择合适的事务隔离级别。投影只填充已选字段，避免整行写回部分查询的对象。
+
+## 用 SQL 关键字组织查询
+
+```java
+List<String> codes = mapper.select(Stock::getCode).distinct()
+    .where(Stock::getWarehouseId).eq(warehouseId)
+    .optional(q -> q.and(Stock::getAvailableQty).ge(minQty)
+                    .and(Stock::getCode).like(pattern))
+    .orderBy(Stock::getCode).asc()
+    .limit(50).offset(0).values();
+
+BigDecimal total = mapper.select()
+    .where(Stock::getWarehouseId).eq(warehouseId)
+    .sum(Stock::getAvailableQty);
+
+CursorPage<Stock, Long> first = mapper.select().cursor(null, 100);
+if (first.hasNext()) {
+    var next = mapper.select().cursor(first.nextCursor(), 100);
+}
+```
+
+- `optional` 只开放给查询，在组内跳过 null 和空白字符串，保留 0 和 false。仓库、货主等必填条件放在组外。`in` 传入空集合匹配零行，`notIn` 拒绝空集合。
+- `first()` 取第一条，`one()` 会检查是否存在多条。单列 `value()` 返回 Optional，无行和 SQL NULL 均为空。`values()` 返回字段列表并保留 NULL 位置。投影建议使用包装类型。
+- `sum`、`avg` 返回 BigDecimal，`min`、`max` 返回对应字段类型。空集聚合结果可为 null。`count`、`exists` 和聚合针对整个筛选结果，不受排序或手动 limit/offset 影响。
+- `cursor` 仅支持按主键升序，首屏传 null，下一页传上一页的主键。游标查询必须选中主键，不能混用 distinct、limit、offset。需要手动 offset 时同时指定 limit。
+- 在同一事务内使用 `mapper.select().where(Stock::getId).eq(id).forUpdate().one()` 锁定记录。不要把 `forUpdate` 和 `distinct` 组合。
+- `SqlPreview preview = mapper.select().where(Stock::getId).eq(id).preview()` 只构建 SQL。用 `preview.sql()` 查看问号占位符，`preview.parameters()` 按实际绑定顺序返回原值，避免把敏感参数写到日志。单条更新和删除同样可预览，插入和批量更新返回每个分块的预览列表。写入预览会调用填充函数，执行时会重新取值。
 
 ## 公共字段只配置一次
 
@@ -112,16 +138,19 @@ public interface StockMapper extends AppMapper<Stock> {
 ```java
 if (qty <= 0) throw new IllegalArgumentException("扣减量必须大于零");
 int changed = mapper.update()
-    .decrement(Stock::getAvailableQty, qty)
+    .set(Stock::getAvailableQty).minus(qty)
     .byId(stockId)
     .where(Stock::getWarehouseId).eq(warehouseId)
     .and(Stock::getAvailableQty).ge(qty)
     .execute();
 
 mapper.insert(row);
-mapper.insertBatch(rowsToCreate);
-mapper.updateBatchById(rowsToChange)
-    .columns(Stock::getAvailableQty)
+mapper.insert(rowsToCreate);
+mapper.insertInto(Stock::getId, Stock::getWarehouseId, Stock::getCode, Stock::getAvailableQty)
+    .values(moreRows)
+    .execute();
+mapper.update(rowsToChange)
+    .set(Stock::getAvailableQty)
     .execute();
 
 mapper.delete()
@@ -136,6 +165,17 @@ mapper.delete()
 
 批量新增使用多行 VALUES，批量更新使用 CASE，批量删除使用 IN。每次默认最多 500 行，可覆盖 `batchSize()`，并按单条语句 30000 个绑定参数的库内预算缩小分块。`findByIds` 和普通 IN 查询不分块。批量更新只写明示列及自动更新列，所选列的 null 也会写入。批量写返回驱动报告的影响行数之和。使用 SIMPLE 或 REUSE 执行器。**跨分块原子性需要调用方开启事务**，例如 Spring 的 `@Transactional`。
 
+选择插入列时，手工主键须选中，数据库自增主键须标注 `@Id(generated = true)` 并留空。公共填充列会自动加入。单行更新支持 `set(Stock::getAvailableQty).plus(2)` 和相同类型列之间的 `set(Stock::getFrozenQty).to(Stock::getAvailableQty)`。
+
+默认批量更新按 ID 匹配。对**数据库已有非空唯一约束**的业务组合键，可显式改用下列写法。框架会检查输入的重复值和空键，不会读取数据库索引。非唯一键可能一次更新多行，不能依赖事后行数检查替代唯一约束。
+
+```java
+mapper.update(stocks)
+    .set(Stock::getAvailableQty)
+    .matchBy(Stock::getWarehouseId, Stock::getCode)
+    .executeOrThrow();
+```
+
 ## 按出库明细批量预占库存
 
 适用模型在前面 Stock 示例基础上增加非空整数字段 `frozenQty` 和 `revision` 及其 getter。每条明细都带目标库存主键、预占数量和读取时的版本号。
@@ -146,14 +186,18 @@ record Detail(Long stockId, Integer qty, Integer revision) {}
 // 在应用服务的事务内调用，异常交由事务管理器回滚。
 @Transactional
 public long reserve(Long warehouseId, List<Detail> details) {
-    return mapper.updateBatchById(details, Detail::stockId)
-        .decrementIfEnough(Stock::getAvailableQty, Detail::qty)
-        .increment(Stock::getFrozenQty, Detail::qty)
+    return mapper.updateFrom(details)
+        .set(Stock::getAvailableQty).minus(Detail::qty)
+        .set(Stock::getFrozenQty).plus(Detail::qty)
+        .on(Stock::getId, Detail::stockId)
         .version(Stock::getRevision, Detail::revision)
         .where(Stock::getWarehouseId).eq(warehouseId)
+        .and(Stock::getAvailableQty).ge(Detail::qty)
         .executeOrThrow();
 }
 ```
+
+`updateFrom` 只使用内存明细。多次 `on` 表示复合唯一键。单独的 `minus` 不检查余额，示例中的逐行 `ge(Detail::qty)` 是必须满足的下限条件，与其他筛选条件取 AND。也可用 `decrementIfEnough` 同时表达扣减和余额检查。
 
 库存 10 件、已冻结 0 件、版本 3，预占 4 件后变为 6、4、4。再次提交版本 3 的明细会被过滤。库存不足、版本不匹配、仓库不符或主键不存在时，整行都不修改，包括审计字段。每块生成一条单表 UPDATE，以 CASE 按主键取各行参数，条件和更新一起执行，不需要先查库存。
 
@@ -174,20 +218,40 @@ mapper.updateBatchById(stocks)
 
 [批量预占测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/ReservationCases.java) 包括跨仓过滤、版本过期、数量不足、多块回滚、审计字段和空输入。
 
+## PostgreSQL 专用扩展
+
+在根目录运行 `mvn -pl mybatis-less-postgresql -am clean install`。项目引入同版本的 `io.github.tianmaoyu:mybatis-less-postgresql`，它会传递引入 core。仅在 PostgreSQL 数据源中使用 `io.github.tianmaoyu.less.pg.PgMapper`。以下示例假定物料编码有唯一约束，主键为数据库自增。
+
+```java
+public interface MaterialMapper extends PgMapper<Material, Long> {}
+
+List<Material> saved = materialMapper.insertInto()
+    .values(materials)
+    .onConflict(Material::getCode)
+    .doUpdate(Material::getQty)
+    .returning();
+```
+
+也支持直接 `insertInto().values(row).returning()` 或 `onConflict(...).doNothing()`。需要行数时以 `execute()` 结束。更新冲突行时保留创建字段，应用更新填充策略。`returning()` 返回数据库实际写入的行，跳过的记录不在结果中，请按业务键关联。提交前先确保输入的冲突键不重复。
+
+## 旧 API 兼容
+
+`query()`、`orderByAsc/Desc`、`andGroup/orGroup`、`insertBatch`、`updateBatchById(...).columns(...)` 和 `increment/decrement` 等仍可使用。升级后请重新编译业务项目。旧接口示例见 [StockCases](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java)。
+
 ## 从 MyBatis-Plus 迁移时的命名对照
 
 | 常见写法 | 本库对应入口 |
 |---|---|
 | BaseMapper | LessMapper |
 | selectById / selectByIds | findById / findByIds |
-| LambdaQueryWrapper + selectList | query().where(...).eq(...).list() |
-| selectOne / selectCount | query().one() / query().count() |
-| selectPage | query().page()，无需总数时用 slice() |
+| LambdaQueryWrapper + selectList | select().where(...).eq(...).list() |
+| selectOne / selectCount | select().one() / select().count() |
+| selectPage | select().page()，无需总数时用 slice() |
 | LambdaUpdateWrapper | update().set(...).byId(...).execute() |
-| updateBatchById | updateBatchById(rows).columns(...).execute() |
+| updateBatchById | update(rows).set(...).execute() |
 | MetaObjectHandler | FillRules |
 
-保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。没有同义别名或通用 saveOrUpdate。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessCount`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
+保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
 
 ## 验证
 
@@ -197,4 +261,4 @@ mvn -B -f mybatis-less-core/pom.xml test
 
 未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。
 
-[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。旧的 `lambda`、`lambda2` 是保留的原型。PostgreSQL RETURNING、原生冲突处理和数据库专用批量优化留给后续插件。
+[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。旧的 `lambda`、`lambda2` 是保留的原型。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和事务回滚。

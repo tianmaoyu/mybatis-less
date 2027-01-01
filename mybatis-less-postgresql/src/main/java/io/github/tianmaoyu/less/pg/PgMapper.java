@@ -1,0 +1,16 @@
+package io.github.tianmaoyu.less.pg;
+
+import java.util.List;
+import io.github.tianmaoyu.less.*;
+import org.apache.ibatis.annotations.*;
+
+/** Opt-in PostgreSQL statements. Existing LessMapper methods remain available. */
+public interface PgMapper<T, ID> extends LessMapper<T, ID> {
+    @Override
+    @SuppressWarnings("unchecked")
+    default PgInsert<T> insertInto(Getter<T, ?>... fields) { return new PgInsert<>(this, fields); }
+
+    @SelectProvider(value = Sql.class, affectData = true)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<T> lessReturning(@Param("s") Sql sql);
+}

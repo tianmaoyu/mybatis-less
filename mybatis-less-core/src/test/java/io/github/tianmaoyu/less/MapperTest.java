@@ -1,0 +1,180 @@
+package io.github.tianmaoyu.less;
+
+import java.io.StringReader;
+import java.lang.reflect.Proxy;
+import java.lang.reflect.InvocationHandler;
+import java.util.function.BiConsumer;
+import java.sql.*;
+import java.util.*;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.exceptions.PersistenceException;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.apache.ibatis.session.*;
+import org.junit.jupiter.api.Test;
+
+import static io.github.tianmaoyu.less.StockCases.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+class MapperTest {
+    private Configuration config() {
+        Configuration cfg = new Configuration(new Environment("test", new JdbcTransactionFactory(), new UnpooledDataSource()));
+        String xml = """
+            <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+            "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+            <mapper namespace="%s">
+                <select id="xmlCount" resultType="long">SELECT COUNT(*) FROM less_stock</select>
+            </mapper>
+            """.formatted(StockMapper.class.getName());
+        new XMLMapperBuilder(new StringReader(xml), cfg, "StockMapper.xml", cfg.getSqlFragments()).parse();
+        return cfg;
+    }
+
+    // The MyBatis proxy, annotations, generic result type and parameter paths are real.
+    // Only the final session call is captured instead of talking to a database.
+    @Test void mapperBindsValuesAndGroupsWithoutLiteralSql() {
+        var cfg = config();
+        List<BoundSql> statements = new ArrayList<>();
+        SqlSession capture = (SqlSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SqlSession.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getConfiguration")) return cfg;
+                    var ms = cfg.getMappedStatement((String) args[0]);
+                    statements.add(ms.getBoundSql(args[1]));
+                    if (method.getName().equals("selectList")) {
+                        assertEquals(Stock.class, ms.getResultMaps().get(0).getType());
+                        return List.of();
+                    }
+                    return 1;
+                });
+        StockMapper m = cfg.getMapper(StockMapper.class, capture);
+        var q = m.query().where(Stock::getWarehouseId).eq(1L)
+                .andGroup(g -> g.where(Stock::getCode).eq("O'Reilly").or(Stock::getCode).eq("M-02"));
+        q.list();
+        q.list();
+        var sql = statements.get(0);
+        assertTrue(sql.getSql().endsWith("WHERE warehouse_id = ? AND (material_code = ? OR material_code = ?)"));
+        assertEquals(sql.getSql(), statements.get(1).getSql());
+        var bound = cfg.newMetaObject(sql.getParameterObject());
+        assertEquals(List.of(1L, "O'Reilly", "M-02"), sql.getParameterMappings().stream()
+                .map(p -> bound.getValue(p.getProperty())).toList());
+        assertThrows(IllegalStateException.class, () -> m.delete().andGroup(g -> g.where(Stock::getCode)
+                .eqIfPresent(null)).execute());
+        assertThrows(IllegalStateException.class, () -> m.update().setNull(Stock::getNote).execute());
+        assertThrows(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 0L).byId(1L).execute());
+        assertThrows(IllegalArgumentException.class, () -> m.query().where(s -> s.getId()).eq(1L));
+        assertEquals(2, statements.size());
+    }
+
+    @Test void invalidFillFailsBeforeTheFirstChunk() {
+        var model = Model.of((StockMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{StockMapper.class}, (proxy, method, args) -> { throw new AssertionError(); }));
+        var rows = List.of(new Stock(1, 1, "A", 1));
+        var missing = FillRules.builder().onInsert("create_id", () -> null).build();
+        var wrongType = FillRules.builder().onInsert("create_id", () -> "77").build();
+        assertThrows(IllegalStateException.class, () -> missing.snapshot(model).prepareInsert(rows));
+        assertThrows(IllegalArgumentException.class, () -> wrongType.snapshot(model).prepareInsert(rows));
+        assertThrows(IllegalArgumentException.class, () -> FillRules.builder()
+                .onWrite("id", () -> 1L).build().snapshot(model));
+    }
+
+    @Table("sparse_item")
+    public static class SparseItem {
+        @Id(generated = true) public Long id;
+        public Long createId;
+        public String label;
+    }
+
+    public interface SparseMapper extends LessMapper<SparseItem, Long> {
+        java.util.concurrent.atomic.AtomicLong ACTOR = new java.util.concurrent.atomic.AtomicLong();
+        FillRules POLICY = FillRules.builder()
+                .onInsert("create_id", ACTOR::get)
+                .onWrite("grid_name", () -> { throw new AssertionError("No grid on this table"); })
+                .onWrite("grid_time", () -> { throw new AssertionError("No grid on this table"); })
+                .build();
+        @Override default FillRules fillRules() { return POLICY; }
+    }
+
+    @Test void sparseTableUsesTheCurrentActorAndOmitsGeneratedKey() {
+        Configuration cfg = config();
+        cfg.addMapper(SparseMapper.class);
+        var actors = new ArrayList<Long>();
+        SqlSession capture = (SqlSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SqlSession.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getConfiguration")) return cfg;
+                    var sql = cfg.getMappedStatement((String) args[0]).getBoundSql(args[1]);
+                    assertTrue(sql.getSql().startsWith("INSERT INTO sparse_item ("));
+                    assertFalse(sql.getSql().contains("grid_"));
+                    String columns = sql.getSql().split("[()]")[1];
+                    List<String> names = Arrays.asList(columns.split(", "));
+                    assertEquals(Set.of("create_id", "label"), new HashSet<>(names));
+                    var actor = sql.getParameterMappings().get(names.indexOf("create_id"));
+                    actors.add((Long) cfg.newMetaObject(sql.getParameterObject()).getValue(actor.getProperty()));
+                    return 1;
+                });
+        SparseMapper m = cfg.getMapper(SparseMapper.class, capture);
+        SparseItem row = new SparseItem();
+        row.label = "A";
+        row.createId = -1L;
+        SparseMapper.ACTOR.set(12);
+        m.insert(row);
+        SparseMapper.ACTOR.set(34);
+        m.insert(row);
+        assertEquals(List.of(12L, 34L), actors);
+        assertEquals(Long.valueOf(-1L), row.createId);
+        row.id = 9L;
+        assertThrows(IllegalArgumentException.class, () -> m.insert(row));
+    }
+
+    @Test void validateEntireBatchBeforeSendingAnyStatement() {
+        StockMapper m = (StockMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{StockMapper.class}, (proxy, method, args) -> {
+                    if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
+                    throw new AssertionError("Unexpected SQL: " + method);
+                });
+        ReservationCases.invalidInput(m);
+    }
+
+    @Test void sqlStyleApi() throws Exception {
+        withDatabase((session, m) -> {
+            SqlStyleCases.run(m);
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+        });
+    }
+
+    @Test void batchReservationAndRollback() throws Exception {
+        withDatabase((session, m) -> ReservationCases.run(m, session::commit, session::rollback));
+    }
+
+    @Test void databaseAndXmlWithinOneTransaction() throws Exception {
+        withDatabase((session, m) -> {
+            StockCases.run(m);
+            session.rollback();
+            m.insert(new Stock(501, 1, "X", 1));
+            assertEquals(1, m.xmlCount());
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+            assertThrows(PersistenceException.class, () -> m.insertBatch(List.of(
+                    new Stock(1, 1, "A", 1), new Stock(2, 1, "B", 2), new Stock(3, 1, "C", -1))));
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+        });
+    }
+
+    private void withDatabase(BiConsumer<SqlSession, StockMapper> test) throws Exception {
+        String url = System.getenv("LESS_JDBC_URL");
+        assumeTrue(url != null && !url.isBlank(), "Specify LESS_JDBC_URL for database integration");
+        var factory = new SqlSessionFactoryBuilder().build(config());
+        try (Connection conn = DriverManager.getConnection(url, System.getenv("LESS_USER"), System.getenv("LESS_PASSWORD"))) {
+            try (Statement ddl = conn.createStatement()) { ddl.execute(DDL); }
+            conn.setAutoCommit(false);
+            try (SqlSession session = factory.openSession(conn)) {
+                test.accept(session, session.getMapper(StockMapper.class));
+            }
+        }
+    }
+}

@@ -9,6 +9,8 @@
     <modules>
         <module>lambda</module>
         <module>lambda2</module>
+        <module>mybatis-less-core</module>
+        <module>mybatis-less-postgresql</module>
     </modules>
 
     <properties>

@@ -69,6 +69,22 @@ class MapperTest {
         assertEquals(2, statements.size());
     }
 
+    @Test void plainMapperRejectsDialectOnlyOperationsBeforeSendingSql() {
+        StockMapper m = (StockMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{StockMapper.class}, (proxy, method, args) -> {
+                    if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
+                    throw new AssertionError("Unexpected SQL: " + method);
+                });
+        assertThrows(UnsupportedOperationException.class, () -> m.select().where(Stock::getCode).ilike("m%"));
+        assertThrows(UnsupportedOperationException.class, () -> m.select().distinctOn(Stock::getCode));
+        assertThrows(UnsupportedOperationException.class, () -> m.select().forUpdate().nowait());
+        assertThrows(UnsupportedOperationException.class, () -> m.select().forUpdate().skipLocked());
+        assertThrows(UnsupportedOperationException.class, () -> m.update().set(Stock::getCode, "M").byId(1L).ifChanged().execute());
+        assertThrows(UnsupportedOperationException.class, () -> m.delete().where(Stock::getId).eq(1L).returning());
+        assertTrue(m.updateFrom(List.of(1L)).on(Stock::getId, v -> v)
+                .set(Stock::getAvailableQty, v -> 5).preview().get(0).sql().contains("CASE"));
+    }
+
     @Test void invalidFillFailsBeforeTheFirstChunk() {
         var model = Model.of((StockMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{StockMapper.class}, (proxy, method, args) -> { throw new AssertionError(); }));

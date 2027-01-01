@@ -13,7 +13,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 | 模块 | 用途 |
 |---|---|
 | `mybatis-less-core` | PostgreSQL 和 MySQL 通用的单表操作、分页、批处理和自动填充 |
-| `mybatis-less-postgresql` | PostgreSQL 专用的 JSONB、`RETURNING` 和 `ON CONFLICT`，依赖核心模块 |
+| `mybatis-less-postgresql` | PostgreSQL 专用的 JSONB、写入回传、冲突处理、行锁策略和批量更新，依赖核心模块 |
 
 引入核心模块的 Maven 坐标如下。
 
@@ -176,7 +176,7 @@ mapper.delete()
 
 主键快捷方法 `findByIds`、`deleteById`、`deleteByIds` 和 `updateBatchById` 只按主键定位，不自动追加仓库或租户条件。权限隔离请由应用保证。每个构建器限本次调用使用，不跨线程共享。
 
-批量新增使用多行 VALUES，批量更新使用 CASE，批量删除使用 IN。每次默认最多 500 行，可覆盖 `batchSize()`，并按单条语句 30000 个绑定参数的库内预算缩小分块。`findByIds` 和普通 IN 查询不分块。批量更新只写明示列及自动更新列，所选列的 null 也会写入。批量写返回驱动报告的影响行数之和。使用 SIMPLE 或 REUSE 执行器。**跨分块原子性需要调用方开启事务**，例如 Spring 的 `@Transactional`。
+批量新增使用多行 VALUES，批量更新使用 CASE（PgMapper 使用 FROM VALUES），批量删除使用 IN。每次默认最多 500 行，可覆盖 `batchSize()`，并按单条语句 30000 个绑定参数的库内预算缩小分块。`findByIds` 和普通 IN 查询不分块。批量更新只写明示列及自动更新列，所选列的 null 也会写入。批量写返回驱动报告的影响行数之和。使用 SIMPLE 或 REUSE 执行器。**跨分块原子性需要调用方开启事务**，例如 Spring 的 `@Transactional`。
 
 选择插入列时，手工主键须选中，数据库自增主键须标注 `@Id(generated = true)` 并留空。公共填充列会自动加入。单行更新支持 `set(Stock::getAvailableQty).plus(2)` 和相同类型列之间的 `set(Stock::getFrozenQty).to(Stock::getAvailableQty)`。
 
@@ -212,7 +212,7 @@ public long reserve(Long warehouseId, List<Detail> details) {
 
 `updateFrom` 只使用内存明细。多次 `on` 表示复合唯一键。单独的 `minus` 不检查余额，示例中的逐行 `ge(Detail::qty)` 是必须满足的下限条件，与其他筛选条件取 AND。也可用 `decrementIfEnough` 同时表达扣减和余额检查。
 
-库存 10 件、已冻结 0 件、版本 3，预占 4 件后变为 6、4、4。再次提交版本 3 的明细会被过滤。库存不足、版本不匹配、仓库不符或主键不存在时，整行都不修改，包括审计字段。每块生成一条单表 UPDATE，以 CASE 按主键取各行参数，条件和更新一起执行，不需要先查库存。
+库存 10 件、已冻结 0 件、版本 3，预占 4 件后变为 6、4、4。再次提交版本 3 的明细会被过滤。库存不足、版本不匹配、仓库不符或主键不存在时，整行都不修改，包括审计字段。每块生成一条单表 UPDATE，按匹配键取各行参数，条件和更新一起执行，不需要先查库存。
 
 - `execute()` 允许部分命中，返回各块驱动报告的行数之和。
 - `executeOrThrow()` 逐块核对驱动报告的行数与输入数，第一块不符即抛出 `BatchCountMismatchException`。异常中的 `expected()` 和 `actual()` 仅针对出错块。它不负责开启或回滚事务。**不要在事务内吞掉异常**，否则先前的写入可能提交。普通赋值在不同驱动下可能有未变化行的计数差异，严格场景建议配合版本递增使用。
@@ -246,6 +246,55 @@ List<Material> saved = materialMapper.insertInto()
 ```
 
 也支持直接 `insertInto().values(row).returning()` 或 `onConflict(...).doNothing()`。需要行数时以 `execute()` 结束。更新冲突行时保留创建字段，应用更新填充策略。`returning()` 返回数据库实际写入的行，跳过的记录不在结果中，请按业务键关联。提交前先确保输入的冲突键不重复。
+
+### 修改和删除后直接取结果
+
+以下用法需要具体的 Mapper 继承 `PgMapper<T, ID>`。普通 `LessMapper` 仍使用通用 SQL，遇到这些专有操作会在发送 SQL 之前抛出 `UnsupportedOperationException`。
+
+```java
+// qty 必须大于 0。扣减失败时返回 Optional.empty()。
+var saved = stockMapper.update()
+        .set(Stock::getAvailableQty).minus(qty)
+        .byId(id)
+        .where(Stock::getAvailableQty).ge(qty)
+        .returningOne();
+
+var changed = stockMapper.update().set(Stock::getCode, newCode)
+        .byId(id).ifChanged().returning(Stock::getId);
+
+var removed = stockMapper.delete()
+        .where(Stock::getId).in(ids).returning();
+```
+
+- `returning()` 返回实际更新后的实体或删除前的实体。`returning(Stock::getId)` 只取一列，返回列表。多行结果无顺序保证。
+- `returningOne()` 在发送 SQL 前要求 `byId` 或顶层主键等值条件，拒绝可能扩大范围的顶层 OR。数据库应保证该键唯一。
+- `ifChanged()` 使用 `IS DISTINCT FROM` 比较业务列与赋值表达式，支持 NULL、算术和 JSONB 局部修改。所有业务值相同时更新 0 行，数据库中的审计字段保持原样。返回 0 也可能是查询条件未命中。
+- `updateFrom(details)` 和 `update(rows)` 在 PgMapper 上自动使用 `UPDATE … FROM (VALUES …)`，按内存明细生成参数。匹配键应有唯一约束，重复输入键会被拒绝。原有版本、余额、审计和事务规则继续适用。
+
+### 并发领取任务
+
+```java
+var tasks = taskMapper.select().where(Task::getStatus).eq("WAIT")
+        .orderBy(Task::getPriority).desc().orderBy(Task::getId).asc()
+        .limit(10).forUpdate().skipLocked().list();
+```
+
+在同一个事务里领取并更新任务状态，再提交释放行锁。`skipLocked()` 跳过其他事务已锁定的行，`nowait()` 在行锁冲突时立即报错（SQLSTATE 55P03），发生错误后按事务边界回滚。两者只能在 `forUpdate()` 后选择一个，不能与 DISTINCT、分页、游标或非零 OFFSET 混用。锁定读绕过 MyBatis 缓存。
+
+### 忽略大小写和分组取首行
+
+```java
+var page = receiptMapper.select()
+        .distinctOn(Receipt::getMaterialCode)
+        .where(Receipt::getMaterialCode).ilike("m%")
+        .orderBy(Receipt::getCreateTime).desc()
+        .orderBy(Receipt::getId).desc()
+        .page(1, 20);
+```
+
+`ilike` 绑定完整模式，保留 `%` 和 `_` 的通配含义。`distinctOn` 自动将分组键放在排序最前面，默认升序，可显式指定方向。其余排序决定每组取哪一行，缺少主键排序时追加主键升序。分页总数按组计算。不要混用普通 distinct、游标或数值聚合。
+
+可运行示例见 [PgStatementsTest](mybatis-less-postgresql/src/test/java/io/github/tianmaoyu/less/pg/PgStatementsTest.java)。
 
 ### 用 Java 对象操作 JSONB
 
@@ -332,7 +381,7 @@ mapper.select().where(supplier).eq("供应商A").list();
 | updateBatchById | update(rows).set(...).execute() |
 | MetaObjectHandler | FillRules |
 
-保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
+保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessLockedRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
 
 ## 验证
 
@@ -340,6 +389,6 @@ mapper.select().where(supplier).eq("供应商A").list();
 mvn -B test
 ```
 
-未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。
+未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。PostgreSQL 双会话行锁测试还需要建 schema 权限，测试会创建随机命名的 schema 和一张表，结束时清理。
 
-[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和事务回滚。
+[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。PostgreSQL 任务另外验证 JSONB、RETURNING、ON CONFLICT、并发锁、批量更新、分组查询和事务回滚。

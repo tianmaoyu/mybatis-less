@@ -149,6 +149,8 @@ class PgJsonTest {
                     assertTrue(rs.next());
                     assertEquals("17", rs.getString(1));
                 }
+                assertEquals(0, m.update().set(status, "PASS").byId(1L).ifChanged().execute());
+                assertEquals(saved.updateTime, m.findById(1L).orElseThrow().updateTime);
                 assertEquals(1, m.update().set(tags, tags.remove("A")).where(color).eq("O'Reilly").execute());
                 assertEquals(List.of("B", "C"), m.findById(1L).orElseThrow().attrs.tags);
                 assertEquals(0, m.update().set(status, "X").byId(3L).execute());

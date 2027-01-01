@@ -11,6 +11,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     private final Map<Model.Col, String> order = new LinkedHashMap<>();
     private boolean distinct, lock;
     private final Set<Model.Col> groupKeys = new LinkedHashSet<>();
+    private String groupPrefix = "";
     private String waitPolicy = "";
     private Integer limit;
     private long offset;
@@ -31,7 +32,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         for (var field : fields) {
             if (!keys.add(model.column(field))) throw new IllegalArgumentException("Duplicate distinctOn key");
         }
-        statements.distinctOn(keys.stream().map(Model.Col::name).toList());
+        groupPrefix = statements.distinctOn(keys.stream().map(Model.Col::name).toList());
         groupKeys.addAll(keys);
         return self();
     }
@@ -74,12 +75,9 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         Sql.Bind b = new Sql.Bind();
         String predicate = after == null ? filter(b, false)
                 : " WHERE " + model.id.name() + " > " + b.add(after) + additionalFilter(b);
-        String prefix = distinct ? "DISTINCT " : "";
+        String prefix = distinct ? "DISTINCT " : groupPrefix;
         var sorting = new LinkedHashMap<Model.Col, String>();
-        if (!groupKeys.isEmpty()) {
-            prefix = statements.distinctOn(groupKeys.stream().map(Model.Col::name).toList());
-            for (var key : groupKeys) sorting.put(key, order.getOrDefault(key, " ASC"));
-        }
+        for (var key : groupKeys) sorting.put(key, order.getOrDefault(key, " ASC"));
         String sql = "SELECT " + prefix + columns() + " FROM " + model.table + predicate;
         sorting.putAll(order);
         if (!groupKeys.isEmpty()) sorting.putIfAbsent(model.id, " ASC");

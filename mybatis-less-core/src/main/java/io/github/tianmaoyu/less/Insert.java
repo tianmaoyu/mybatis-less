@@ -10,7 +10,7 @@ public class Insert<T> {
     private final Set<Model.Col> selected = new LinkedHashSet<>();
     private List<T> rows;
 
-    Insert(LessMapper<T, ?> mapper, Getter<T, ?>[] fields) {
+    protected Insert(LessMapper<T, ?> mapper, Getter<T, ?>[] fields) {
         this.mapper = mapper;
         model = Model.of(mapper);
         for (var field : fields) {
@@ -23,9 +23,36 @@ public class Insert<T> {
     public Insert<T> values(T row) { return values(List.of(row)); }
     public Insert<T> values(List<T> input) { rows = List.copyOf(input); return this; }
 
-    String suffix(List<Model.Col> columns, FillRules.Snapshot fill, Sql.Bind b) { return ""; }
+    /** Extension hook. Column names and update metadata stay validated by the core. */
+    protected final class InsertContext {
+        private final List<Model.Col> columns;
+        private final FillRules.Snapshot fill;
+        private final Sql.Bind bind;
+        private InsertContext(List<Model.Col> columns, FillRules.Snapshot fill, Sql.Bind bind) {
+            this.columns = columns;
+            this.fill = fill;
+            this.bind = bind;
+        }
+        public String column(Getter<T, ?> field, boolean forUpdate) {
+            var c = model.column(field);
+            if (!columns.contains(c)) throw new IllegalArgumentException("Missing insert column: " + c.name());
+            if (forUpdate) {
+                if (c == model.id) throw new IllegalArgumentException("Cannot modify a primary key");
+                fill.checkEditable(c);
+            }
+            return c.name();
+        }
+        public Map<String, String> updateBindings() {
+            Map<String, String> result = new LinkedHashMap<>();
+            fill.updateValues().forEach((col, value) -> result.put(col.name(), bind.add(value)));
+            return result;
+        }
+        public String projection() { return model.projection; }
+    }
 
-    final long run(java.util.function.ToIntFunction<Sql> sink) {
+    protected String suffix(InsertContext context, boolean returning) { return ""; }
+
+    protected final long run(boolean returning, java.util.function.ToIntFunction<Sql> sink) {
         if (rows == null) throw new IllegalStateException("Missing VALUES");
         if (rows.isEmpty()) return 0;
         Batches.validate(model, rows, true);
@@ -38,7 +65,7 @@ public class Insert<T> {
         String names = cols.stream().map(Model.Col::name).collect(Collectors.joining(", "));
         fill.prepareInsert(rows);
         Sql.Bind fixed = new Sql.Bind();
-        String tail = suffix(cols, fill, fixed);
+        String tail = suffix(new InsertContext(cols, fill, fixed), returning);
         return Batches.chunks(mapper, rows, cols.size(), fixed.size(), chunk -> {
             Sql.Bind b = fixed.copy();
             StringJoiner values = new StringJoiner(", ");
@@ -54,10 +81,10 @@ public class Insert<T> {
         });
     }
 
-    public long execute() { return run(mapper::lessInsert); }
+    public long execute() { return run(false, mapper::lessInsert); }
     public List<SqlPreview> preview() {
         var result = new ArrayList<SqlPreview>();
-        run(sql -> { result.add(SqlPreview.of(sql)); return 0; });
+        run(false, sql -> { result.add(SqlPreview.of(sql)); return 0; });
         return List.copyOf(result);
     }
 }

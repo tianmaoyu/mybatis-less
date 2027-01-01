@@ -8,7 +8,14 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 
 ## 安装
 
-在仓库根目录执行 `mvn -f mybatis-less-core/pom.xml clean install`。这是开发版，使用本地 Maven 安装的坐标。
+在仓库根目录运行 `mvn clean install` 安装全部模块。只需要通用单表功能时，可单独运行 `mvn -f mybatis-less-core/pom.xml clean install`。
+
+| 模块 | 用途 |
+|---|---|
+| `mybatis-less-core` | PostgreSQL 和 MySQL 通用的单表操作、分页、批处理和自动填充 |
+| `mybatis-less-postgresql` | PostgreSQL 专用的 `RETURNING` 和 `ON CONFLICT`，依赖核心模块 |
+
+引入核心模块的 Maven 坐标如下。
 
 ```xml
 <dependency>
@@ -262,9 +269,9 @@ List<Material> saved = materialMapper.insertInto()
 ## 验证
 
 ```bash
-mvn -B -f mybatis-less-core/pom.xml test
+mvn -B test
 ```
 
 未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。
 
-[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。旧的 `lambda`、`lambda2` 是保留的原型。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和事务回滚。
+[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和事务回滚。

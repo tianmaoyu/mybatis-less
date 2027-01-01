@@ -2,7 +2,7 @@
 
 **建议先交付一套能独立使用的单表 API，再用两个可选插件优化 SQL。** 业务代码只依赖 `LessMapper` 时，换数据库无需改调用。显式使用冲突处理、整行回传等专有能力时，由业务选择对应的扩展接口。
 
-本文依据 [main 的 eba4276](https://github.com/tianmaoyu/mybatis-less/tree/eba4276aa41f3cf7731b8bcf8a8db9b0c62e474d) 评审。以下 Java 代码是拟定接口，SQL 样例可独立运行。当前分支保留原型，尚未发布框架。
+本文依据 [main 的 eba4276](https://github.com/tianmaoyu/mybatis-less/tree/eba4276aa41f3cf7731b8bcf8a8db9b0c62e474d) 评审。以下 Java 代码是拟定接口，SQL 样例可独立运行。原型已归档到 Git 历史。当前模块、已支持的接口和测试方法见 [README](../README.md)。
 
 ## 1. 先看调用端
 
@@ -70,15 +70,15 @@ stockMapper.delete()
 
 | 位置 | 观察与重设计 |
 |---|---|
-| [lambda/SQL.java](../lambda/src/main/java/org/example/lambda/SQL.java#L180-L203) | 保留 `where(getter).eq(value)`。当前比较符各自写入 WHERE 并拼入值，和 AND 组合后 SQL 无效。让比较符只登记条件，统一渲染一次 WHERE。 |
-| [lambda/SQL.java 的插入](../lambda/src/main/java/org/example/lambda/SQL.java#L142-L159) | `build()` 会改写原先的缓冲区，重复构建出现两段 VALUES。每次渲染使用新的缓冲区和参数序列。 |
-| [lambda/ext.md](../lambda/src/main/java/org/example/lambda/ext.md) | 保留分组构想。用子条件组保存括号，明确区分组之间与组内的逻辑运算。 |
-| [lambda2/SQL.java](../lambda2/src/main/java/org/example/SQL.java#L42-L74) | 表名、列名仍是占位文字，`#{M-01}` 把值当成参数名。合并到一套元数据和参数绑定逻辑。 |
-| [FieldGetter](../src/main/java/org/example/FieldGetter.java) 与 [FieldResolver](../src/main/java/org/example/FieldResolver.java#L11-L45) | 前者已有 JavaBeans 首字母处理。后者按函数接口查实体字段，异常时退回字段名，容易漏掉自定义列名。应从 Mapper 实体类型出发解析 getter。 |
-| [QueryBuilder](../src/main/java/org/example/QueryBuilder.java#L49-L130) | 直接创建 MySQL 连接、手写结果映射，且生成 SQL 时各项以 AND 连接、没有输出分页。删除这条执行路径，交给 MyBatis。 |
-| [org/deml/WhereBuilder](../src/main/java/org/deml/WhereBuilder.java#L27-L54) | `and` 和 `or` 保存条件时没有保留区别。合并到统一条件模型。 |
-| [根目录 Main](../src/main/java/org/example/Main.java) 和 [SQL](../src/main/java/org/example/SQL.java#L15-L23) | Main 中的插入回传、按列批量更新、数据库内加减值得保留为验收场景。SQL 有重复声明。多表 JOIN、DTO 联查、任意函数表达式仍由原生 MyBatis 处理。 |
-| [pom.xml](../pom.xml) | 根 POM 继承链会把 MySQL 驱动、JPA、编译期 JUnit 等带入新模块。保留旧模块的依赖，新增模块使用独立父 POM 或先把原型依赖下移。 |
+| [lambda/SQL.java](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/lambda/src/main/java/org/example/lambda/SQL.java#L180-L203) | 保留 `where(getter).eq(value)`。当前比较符各自写入 WHERE 并拼入值，和 AND 组合后 SQL 无效。让比较符只登记条件，统一渲染一次 WHERE。 |
+| [lambda/SQL.java 的插入](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/lambda/src/main/java/org/example/lambda/SQL.java#L142-L159) | `build()` 会改写原先的缓冲区，重复构建出现两段 VALUES。每次渲染使用新的缓冲区和参数序列。 |
+| [lambda/ext.md](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/lambda/src/main/java/org/example/lambda/ext.md) | 保留分组构想。用子条件组保存括号，明确区分组之间与组内的逻辑运算。 |
+| [lambda2/SQL.java](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/lambda2/src/main/java/org/example/SQL.java#L42-L74) | 表名、列名仍是占位文字，`#{M-01}` 把值当成参数名。合并到一套元数据和参数绑定逻辑。 |
+| [FieldGetter](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/example/FieldGetter.java) 与 [FieldResolver](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/example/FieldResolver.java#L11-L45) | 前者已有 JavaBeans 首字母处理。后者按函数接口查实体字段，异常时退回字段名，容易漏掉自定义列名。应从 Mapper 实体类型出发解析 getter。 |
+| [QueryBuilder](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/example/QueryBuilder.java#L49-L130) | 直接创建 MySQL 连接、手写结果映射，且生成 SQL 时各项以 AND 连接、没有输出分页。删除这条执行路径，交给 MyBatis。 |
+| [org/deml/WhereBuilder](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/deml/WhereBuilder.java#L27-L54) | `and` 和 `or` 保存条件时没有保留区别。合并到统一条件模型。 |
+| [根目录 Main](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/example/Main.java) 和 [SQL](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/src/main/java/org/example/SQL.java#L15-L23) | Main 中的插入回传、按列批量更新、数据库内加减值得保留为验收场景。SQL 有重复声明。多表 JOIN、DTO 联查、任意函数表达式仍由原生 MyBatis 处理。 |
+| [pom.xml](https://github.com/tianmaoyu/mybatis-less/blob/5e6702639fdf9615404afc9999218a13b754e2ab/pom.xml) | 根 POM 继承链会把 MySQL 驱动、JPA、编译期 JUnit 等带入新模块。保留旧模块的依赖，新增模块使用独立父 POM 或先把原型依赖下移。 |
 
 ### 本地复现
 

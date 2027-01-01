@@ -90,11 +90,9 @@ class MapperTest {
 
     public interface SparseMapper extends LessMapper<SparseItem, Long> {
         java.util.concurrent.atomic.AtomicLong ACTOR = new java.util.concurrent.atomic.AtomicLong();
-        FillRules POLICY = FillRules.builder()
-                .onInsert("create_id", ACTOR::get)
-                .onWrite("grid_name", () -> { throw new AssertionError("No grid on this table"); })
-                .onWrite("grid_time", () -> { throw new AssertionError("No grid on this table"); })
-                .build();
+        FillRules POLICY = FillRules.audit(ACTOR::get, () -> {
+            throw new AssertionError("No create_name on this table");
+        });
         @Override default FillRules fillRules() { return POLICY; }
     }
 
@@ -107,7 +105,7 @@ class MapperTest {
                     if (method.getName().equals("getConfiguration")) return cfg;
                     var sql = cfg.getMappedStatement((String) args[0]).getBoundSql(args[1]);
                     assertTrue(sql.getSql().startsWith("INSERT INTO sparse_item ("));
-                    assertFalse(sql.getSql().contains("grid_"));
+                    assertFalse(sql.getSql().contains("update_"));
                     String columns = sql.getSql().split("[()]")[1];
                     List<String> names = Arrays.asList(columns.split(", "));
                     assertEquals(Set.of("create_id", "label"), new HashSet<>(names));

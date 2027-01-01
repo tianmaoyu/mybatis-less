@@ -9,6 +9,7 @@ final class SqlStyleCases {
 
     @SuppressWarnings("unchecked")
     static void run(StockMapper m) {
+        actor.set(77L);
         var a = new Stock(11, 1, "A", 10);
         var b = new Stock(12, 1, "B", 20);
         var c = new Stock(13, 2, "A", 30);

@@ -19,7 +19,9 @@ class PgMapperTest {
         public String code;
         public Integer qty;
         public Long createId;
-        public Long updatedBy;
+        public String createName;
+        public Long updateId;
+        public java.time.LocalDateTime updateTime;
         public Material() {}
         Material(String code, int qty) { this.code = code; this.qty = qty; }
         public String getCode() { return code; }
@@ -30,7 +32,7 @@ class PgMapperTest {
     public interface Materials extends PgMapper<Material, Long> {
         AtomicLong USER = new AtomicLong(7);
         @Override default FillRules fillRules() {
-            return FillRules.builder().onInsert("create_id", USER::get).onUpdate("updated_by", USER::get).build();
+            return FillRules.audit(USER::get, () -> "User " + USER.get());
         }
     }
 
@@ -43,7 +45,8 @@ class PgMapperTest {
         try (Connection conn = DriverManager.getConnection(url, System.getenv("LESS_USER"), System.getenv("LESS_PASSWORD"))) {
             try (Statement s = conn.createStatement()) {
                 s.execute("CREATE TEMPORARY TABLE less_material (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
-                        + "code varchar(64) UNIQUE, qty integer NOT NULL, create_id bigint NOT NULL, updated_by bigint)");
+                        + "code varchar(64) UNIQUE, qty integer NOT NULL, create_id bigint NOT NULL,"
+                        + "create_name varchar(64) NOT NULL, update_id bigint, update_time timestamp)");
             }
             conn.setAutoCommit(false);
             try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession(conn)) {
@@ -51,7 +54,9 @@ class PgMapperTest {
                 var created = m.insertInto(Material::getCode, Material::getQty).values(new Material("A", 4)).returning().get(0);
                 assertNotNull(created.id);
                 assertEquals(7L, created.createId.longValue());
-                assertNull(created.updatedBy);
+                assertEquals("User 7", created.createName);
+                assertNull(created.updateId);
+                assertNull(created.updateTime);
                 assertEquals(4, m.findById(created.id).orElseThrow().qty.intValue());
                 Materials.USER.set(8);
                 var both = m.insertInto().values(List.of(new Material("A", 6), new Material("B", 3)))
@@ -60,7 +65,14 @@ class PgMapperTest {
                 var changed = m.findById(created.id).orElseThrow();
                 assertEquals(6, changed.qty.intValue());
                 assertEquals(7L, changed.createId.longValue());
-                assertEquals(8L, changed.updatedBy.longValue());
+                assertEquals("User 7", changed.createName);
+                assertEquals(8L, changed.updateId.longValue());
+                assertNotNull(changed.updateTime);
+                var inserted = both.stream().filter(row -> "B".equals(row.code)).findFirst().orElseThrow();
+                assertEquals("User 8", inserted.createName);
+                assertEquals(8L, inserted.createId.longValue());
+                assertNull(inserted.updateId);
+                assertNull(inserted.updateTime);
                 assertTrue(m.insertInto().values(new Material("A", 9)).onConflict(Material::getCode).doNothing().returning().isEmpty());
                 assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(new Material("A", 9))
                         .onConflict(Material::getCode).doUpdate(Material::getCreateId).execute());

@@ -33,8 +33,9 @@ public class Stock {
     @Column("material_code") public String code;
     public Integer availableQty;
     public Long createId;
-    public String gridName;
-    public LocalDateTime gridTime;
+    public String createName;
+    public Long updateId;
+    public LocalDateTime updateTime;
 
     public Long getId() { return id; }
     public Long getWarehouseId() { return warehouseId; }
@@ -99,15 +100,20 @@ if (first.hasNext()) {
 
 ## 公共字段只配置一次
 
-把公共规则放在应用自己的基础 Mapper，业务 Mapper 改为继承 `AppMapper<Stock>`。以下 `CurrentUser` 和 `CurrentGrid` 是项目提供的上下文示例。`grid_name` 和 `grid_time` 只是示例策略，库没有内置任何业务列名。
+在项目的公共 Mapper 启用一次 `FillRules.audit`，业务 Mapper 继承它即可。`CurrentUser` 代表项目自己的登录上下文，两个方法分别返回当前用户 ID 和姓名。基础库不绑定特定登录框架。未配置的 `LessMapper` 保持原有行为。
+
+| 数据库列 | Java 属性 | 新增 | 修改 |
+|---|---|---|---|
+| `create_id` | `createId` | 当前用户 ID | 保留原值 |
+| `create_name` | `createName` | 当前用户姓名 | 保留原值 |
+| `update_id` | `updateId` | 省略，使用数据库默认值 | 当前用户 ID |
+| `update_time` | `updateTime` | 省略，使用数据库默认值 | 当前应用时间 |
+
+新增时即使实体携带了其他人的创建信息，也以登录上下文为准。更新时显式修改这四列会被拒绝。若更新列没有数据库默认值，建议允许为 NULL。批量写入和 PostgreSQL 冲突更新同样遵循对应规则。一次操作中的所有分块共用同一个更新时间。
 
 ```java
 public interface AppMapper<T> extends LessMapper<T, Long> {
-    FillRules RULES = FillRules.builder()
-        .onInsert("create_id", CurrentUser::id)
-        .onWrite("grid_name", CurrentGrid::name)
-        .onWrite("grid_time", LocalDateTime::now)
-        .build();
+    FillRules RULES = FillRules.audit(CurrentUser::id, CurrentUser::name);
 
     @Override
     default FillRules fillRules() { return RULES; }
@@ -131,7 +137,7 @@ public interface StockMapper extends AppMapper<Stock> {
 - 规则按**实际数据库列名**匹配实体映射，不查询数据字典。没有对应映射的规则会跳过。数据库没有的字段勿在实体或父类声明为持久化字段。规则配置错误也可能因列名拼错而被跳过，请覆盖关键表的测试。
 - 每个写操作、每个命中且需要的字段只取一次值，整批分块共用。使用方法引用延迟获取请求身份，不要在静态初始化时缓存用户。值缺失、类型不符、重复配置、给主键或只读列设置规则都会报错。
 - 填充只影响写入 SQL，不修改传入的对象，不回填数据库生成主键。原生 XML 与注解 SQL 不经过自动填充。多个表有同名列且语义不同时，分开配置规则。
-- 如果 `grid_time` 应当仅记录创建时间，改成 `onInsert`。如果应由数据库生成，可移除这条规则并使用只读列或默认值。`create_id` 如果是字符串，供应方法也应返回字符串。
+- 默认更新时间取 `LocalDateTime.now()`。若项目统一使用 UTC 或其他时间类型，可以配置 `FillRules.builder().audit(CurrentUser::id, CurrentUser::name, Instant::now).build()`，对应属性也应使用 Instant。用户 ID 类型应与两个 ID 字段一致。
 
 ## 更新、批处理和删除
 

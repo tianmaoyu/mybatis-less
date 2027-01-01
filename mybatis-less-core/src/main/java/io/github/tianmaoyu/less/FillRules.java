@@ -1,5 +1,6 @@
 package io.github.tianmaoyu.less;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -13,7 +14,20 @@ public final class FillRules {
     private FillRules(Map<String, Rule> rules) { this.rules = Map.copyOf(rules); }
     public static Builder builder() { return new Builder(); }
 
+    /** Creation fields on INSERT, modification fields on UPDATE. Request identity is read lazily. */
+    public static FillRules audit(Supplier<?> userId, Supplier<String> userName) {
+        return builder().audit(userId, userName, LocalDateTime::now).build();
+    }
+
     public static final class Builder {
+        /** Use a project-specific clock or timestamp type, and optionally add more column rules. */
+        public Builder audit(Supplier<?> userId, Supplier<String> userName, Supplier<?> updateTime) {
+            return onInsert("create_id", userId)
+                    .onInsert("create_name", userName)
+                    .onUpdate("update_id", userId)
+                    .onUpdate("update_time", updateTime);
+        }
+
         private final Map<String, Rule> rules = new LinkedHashMap<>();
         private Builder add(String name, Mode mode, Supplier<?> source) {
             String key = Model.identifier(name);

@@ -31,9 +31,11 @@ final class ReservationCases {
     }
 
     static void run(StockMapper m, Runnable commit, Runnable rollback) {
+        actor.set(77L);
         m.insertBatch(List.of(new Stock(1, 1, "A", 10), new Stock(2, 1, "B", 7),
                 new Stock(3, 1, "C", 3), new Stock(4, 2, "D", 50)));
         commit.run();
+        actor.set(88L);
         var a = new Detail(1L, 4, 0);
         var b = new Detail(2L, 7, 0);
         var tooMuch = new Detail(3L, 4, 0);
@@ -46,8 +48,8 @@ final class ReservationCases {
         checkRow(m, 3, 3, 0, 0);
         checkRow(m, 4, 50, 0, 0);
         check(reserve(m, List.of(a)).execute() == 0, "stale revision");
-        check(m.findById(3L).orElseThrow().updatedBy == null, "rejection leaves audit untouched");
-        check(m.findById(1L).orElseThrow().updatedBy == 88L, "audit on success");
+        check(m.findById(3L).orElseThrow().updateId == null, "rejection leaves audit untouched");
+        check(m.findById(1L).orElseThrow().updateId == 88L, "audit on success");
         rollback.run();
 
         // With batchSize=2 the first chunk succeeds, then the second one falls short.

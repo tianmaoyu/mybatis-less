@@ -3,6 +3,7 @@ package io.github.tianmaoyu.less;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Reuse the same scenarios on both database products. */
 public final class StockCases {
@@ -11,19 +12,21 @@ public final class StockCases {
             id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, material_code VARCHAR(64) NOT NULL,
             available_qty INTEGER NOT NULL CHECK (available_qty >= 0),
             frozen_qty INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
-            create_id BIGINT NOT NULL, grid_name VARCHAR(64) NOT NULL, grid_time TIMESTAMP NOT NULL,
-            note VARCHAR(64) DEFAULT 'db', source_name VARCHAR(64), updated_by BIGINT,
+            create_id BIGINT NOT NULL, create_name VARCHAR(64) NOT NULL, update_time TIMESTAMP NULL,
+            note VARCHAR(64) DEFAULT 'db', source_name VARCHAR(64), update_id BIGINT,
             db_value INTEGER NOT NULL DEFAULT 17, UNIQUE (warehouse_id, material_code)
         )
         """;
 
     public static class Audit {
         public Long createId;
-        public String gridName;
-        public LocalDateTime gridTime;
-        public Long updatedBy;
+        public String createName;
+        public LocalDateTime updateTime;
+        public Long updateId;
+        public Long getUpdateId() { return updateId; }
+        public LocalDateTime getUpdateTime() { return updateTime; }
         public Long getCreateId() { return createId; }
-        public String getGridName() { return gridName; }
+        public String getCreateName() { return createName; }
     }
 
     @Table("less_stock")
@@ -55,13 +58,11 @@ public final class StockCases {
         public Integer getDbValue() { return dbValue; }
     }
 
+    static final AtomicLong actor = new AtomicLong(77L);
     static final AtomicInteger ticks = new AtomicInteger();
     static final LocalDateTime BASE = LocalDateTime.of(2026, 1, 1, 12, 0);
     static final FillRules RULES = FillRules.builder()
-            .onInsert("create_id", () -> 77L)
-            .onWrite("grid_name", () -> "A1")
-            .onWrite("grid_time", () -> BASE.plusSeconds(ticks.incrementAndGet()))
-            .onUpdate("updated_by", () -> 88L)
+            .audit(actor::get, () -> "User " + actor.get(), () -> BASE.plusSeconds(ticks.incrementAndGet()))
             .defaultOnInsert("source_name", () -> "import")
             .onWrite("absent_column", () -> { throw new AssertionError("Not on this table"); })
             .build();
@@ -90,23 +91,27 @@ public final class StockCases {
 
     static void run(StockMapper m) {
         ticks.set(0);
+        actor.set(77L);
         Stock a = new Stock(101, 1, "O'Reilly", 5);
         Stock b = new Stock(102, 1, "M-02", 5);
         Stock c = new Stock(103, 2, "M-02", 8);
         a.createId = -1L;
-        a.gridName = "untrusted";
+        a.createName = "untrusted";
+        a.updateId = -2L;
+        a.updateTime = BASE;
         b.note = "manual";
         b.sourceName = "other";
         List<Stock> rows = List.of(a, b, c);
-        check(m.insertBatch(rows) == 3 && ticks.get() == 1, "one fill snapshot across chunks");
-        check(a.createId == -1L && a.gridTime == null, "inputs are not mutated");
+        check(m.insertBatch(rows) == 3 && ticks.get() == 0, "no update clock on insert");
+        check(a.createId == -1L && a.updateTime.equals(BASE), "inputs are not mutated");
         Stock saved = m.findById(101L).orElseThrow();
-        check(saved.createId == 77 && saved.gridName.equals("A1") && saved.gridTime.equals(BASE.plusSeconds(1)),
+        check(saved.createId == 77 && saved.createName.equals("User 77") && saved.updateTime == null,
                 "inherited authoritative fields");
-        check(saved.updatedBy == null && saved.note.equals("db") && saved.dbValue == 17
+        check(saved.updateId == null && saved.note.equals("db") && saved.dbValue == 17
                 && saved.sourceName.equals("import"), "database and application defaults");
         check(m.findById(102L).orElseThrow().sourceName.equals("other"), "preserve explicit insert value");
-        check(m.findById(103L).orElseThrow().gridTime.equals(saved.gridTime), "same timestamp in second chunk");
+        check(m.findById(103L).orElseThrow().createName.equals("User 77"), "same creator in second chunk");
+        actor.set(88L);
         check(m.findById(999L).isEmpty() && m.findByIds(List.of(101L, 103L)).size() == 2, "ID lookup");
         var q = m.query().where(Stock::getWarehouseId).eq(1L)
                 .andGroup(g -> g.where(Stock::getCode).eq("O'Reilly").or(Stock::getCode).eq("M-02"))
@@ -121,11 +126,16 @@ public final class StockCases {
         rejects(IllegalStateException.class, () -> m.update().setNull(Stock::getNote).execute());
         rejects(IllegalStateException.class, () -> m.update().byId(101L).execute());
         rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 12L).byId(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getUpdateId, -1L).byId(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().setNull(Stock::getUpdateTime).byId(101L).execute());
         rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getDbValue, 12).byId(101L).execute());
-        rejects(IllegalArgumentException.class, () -> m.updateBatchById(rows).columns(Stock::getGridName).execute());
+        rejects(IllegalArgumentException.class, () -> m.updateBatchById(rows).columns(Stock::getCreateName).execute());
         rejects(IllegalArgumentException.class, () -> m.updateBatchById(List.of(a, b, a)).columns(Stock::getCode).execute());
         check(m.update().decrement(Stock::getAvailableQty, 3).byId(101L)
                 .where(Stock::getAvailableQty).ge(3).execute() == 1, "guarded deduction");
+        Stock updated = m.findById(101L).orElseThrow();
+        check(updated.createId == 77 && updated.createName.equals("User 77") && updated.updateId == 88
+                && updated.updateTime.equals(BASE.plusSeconds(1)), "single update preserves creator");
         check(m.update().decrement(Stock::getAvailableQty, 3).byId(101L)
                 .where(Stock::getAvailableQty).ge(3).execute() == 0, "prevent overdraft");
         check(m.update().setNull(Stock::getNote).byId(102L)
@@ -138,9 +148,11 @@ public final class StockCases {
         check(m.updateBatchById(rows).columns(Stock::getAvailableQty).execute() == 3, "batch update");
         check(ticks.get() == before + 1, "one update snapshot");
         saved = m.findById(101L).orElseThrow();
-        check(saved.createId == 77 && saved.updatedBy == 88 && saved.availableQty == 6
-                && saved.gridTime.equals(BASE.plusSeconds(before + 1)), "update audit");
-        check(m.findById(103L).orElseThrow().availableQty == 10, "second chunk");
+        check(saved.createId == 77 && saved.updateId == 88 && saved.availableQty == 6
+                && saved.updateTime.equals(BASE.plusSeconds(before + 1)), "update audit");
+        Stock last = m.findById(103L).orElseThrow();
+        check(last.availableQty == 10 && saved.updateTime.equals(last.updateTime)
+                && last.updateId == 88L && last.createName.equals("User 77"), "second chunk");
         check(m.insert(new Stock(104, 1, "M-04", 1)) == 1, "single insert");
         check(m.deleteById(104L) == 1 && m.deleteByIds(List.of(101L, 102L)) == 2, "delete keys");
         check(m.delete().where(Stock::getWarehouseId).eq(2L).execute() == 1, "conditional delete");

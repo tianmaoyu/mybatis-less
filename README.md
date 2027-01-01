@@ -13,7 +13,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 | 模块 | 用途 |
 |---|---|
 | `mybatis-less-core` | PostgreSQL 和 MySQL 通用的单表操作、分页、批处理和自动填充 |
-| `mybatis-less-postgresql` | PostgreSQL 专用的 `RETURNING` 和 `ON CONFLICT`，依赖核心模块 |
+| `mybatis-less-postgresql` | PostgreSQL 专用的 JSONB、`RETURNING` 和 `ON CONFLICT`，依赖核心模块 |
 
 引入核心模块的 Maven 坐标如下。
 
@@ -246,6 +246,74 @@ List<Material> saved = materialMapper.insertInto()
 ```
 
 也支持直接 `insertInto().values(row).returning()` 或 `onConflict(...).doNothing()`。需要行数时以 `execute()` 结束。更新冲突行时保留创建字段，应用更新填充策略。`returning()` 返回数据库实际写入的行，跳过的记录不在结果中，请按业务键关联。提交前先确保输入的冲突键不重复。
+
+### 用 Java 对象操作 JSONB
+
+使用 `PgMapper`，在实体字段上标注 `@Jsonb`。根对象使用独立的具体类型，例如 `MaterialAttrs`。默认编解码器使用 Jackson 2，应用需提供 `com.fasterxml.jackson.core:jackson-databind`。仅使用原有 PostgreSQL 操作时无需引入 Jackson。
+
+```java
+import io.github.tianmaoyu.less.pg.*;
+import static io.github.tianmaoyu.less.pg.PgJson.json;
+import java.math.BigDecimal;
+import java.util.List;
+
+public class Material {
+    public Long id;
+    @Jsonb public MaterialAttrs attrs;
+    public Long getId() { return id; }
+    public MaterialAttrs getAttrs() { return attrs; }
+}
+public record MaterialAttrs(String color, BigDecimal weight, Quality quality,
+                            List<String> tags, List<Supplier> suppliers) {}
+public record Quality(String status, int level) {}
+public record Supplier(String name) {}
+
+public interface MaterialMapper extends PgMapper<Material, Long> {}
+```
+
+在创建会话前为每个 MyBatis Configuration 注册一次结果映射。它按实体上标注的文档类型注册 `JsonbTypeHandler`，请勿将根对象声明成 Object、Map 或 List。数组可以放在对象内部。不同实体可以共用同一种文档类型。
+
+```java
+PgJson.DEFAULT.register(configuration, Material.class);
+```
+
+使用 JavaBean 时将以下 record 访问器换成常规 getter，例如 `MaterialAttrs::getColor`。路径不可变，可缓存到静态常量。属性名遵循 Jackson 的 `@JsonProperty` 和命名策略。路径和数据都通过参数传入。
+
+```java
+var attrs = json(Material::getAttrs);
+var color = attrs.get(MaterialAttrs::color);
+var weight = attrs.get(MaterialAttrs::weight);
+var status = attrs.get(MaterialAttrs::quality, Quality::status);
+var tags = attrs.get(MaterialAttrs::tags);
+var supplier = attrs.get(MaterialAttrs::suppliers).at(0).get(Supplier::name);
+
+var page = mapper.select().where(weight).gt(new BigDecimal("20"))
+        .and(status).eq("PASS").and(tags.contains("汽车")).page(1, 20);
+
+int changed = mapper.update().set(color, "blue").set(status, "PASS")
+        .set(tags, tags.append("新能源")).byId(100L).execute();
+
+mapper.update().set(tags, tags.remove("汽车")).byId(100L).execute();
+mapper.select().where(supplier).eq("供应商A").list();
+```
+
+| 调用 | 含义 |
+|---|---|
+| `set(Material::getAttrs, object)` | 整列覆盖，包括对象未声明的旧字段。批量更新使用 `update(rows).set(Material::getAttrs)` |
+| `set(color, "red")` | 局部修改，保留文档中其余字段 |
+| `set(color, color.jsonNull())` | 保留属性名并写入 JSON null |
+| `set(color, color.delete())` | 删除属性 |
+| `setNull(Material::getAttrs)` | 整列置为 SQL NULL |
+| `where(color.exists())` | 存在该路径，含 JSON null |
+| `where(color.isJsonNull())` | 仅匹配 JSON null |
+| `where(color.missing())` | 缺少该路径或整列是 SQL NULL |
+
+- 只自动创建最后一级对象属性。缺失父对象、数组越界或删除不存在的属性时，该行跳过，审计列也不更新。多个局部修改共用一次 UPDATE，任一前置条件不满足就跳过整行。不可同时修改祖先和子路径、重复修改同一路径或混用整列替换与路径修改。
+- `at(0)` 指向首个元素。追加和移除要求已有数组，移除会删除所有相等元素并保留其余元素的顺序。数组声明使用 `List<具体元素类型>`。对象合并 `set(attrs, attrs.merge(object))` 是顶层合并，参与序列化的 null 也会覆盖旧值。
+- 数字和布尔查询按 Java 类型转换，库中已有数据应符合声明的结构和类型。建议先用 `var weight = ...` 保存路径，避免内联泛型推断放宽赋值类型。路径更新在生成 SQL 时还会校验值类型。
+- 默认编解码器读取时忽略未知属性。使用 Spring Boot 项目已有的 Jackson 2 ObjectMapper 时，创建 `PgJson pg = new PgJson(new JacksonCodec(objectMapper))`，用 `pg.register(configuration, Material.class)` 注册，并在公共 PgMapper 的 `columnDialect()` 返回同一个 pg 实例。也可实现 `JsonCodec`。配置按数据源隔离。
+
+完整的 JavaBean、record、审计和事务示例见 [PgJsonTest](mybatis-less-postgresql/src/test/java/io/github/tianmaoyu/less/pg/PgJsonTest.java)。
 
 ## 旧 API 兼容
 

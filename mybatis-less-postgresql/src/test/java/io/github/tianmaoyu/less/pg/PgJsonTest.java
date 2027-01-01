@@ -97,7 +97,17 @@ class PgJsonTest {
                 new Quality("A", 1)).set(status, "B").byId(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().setNull(Material::getAttrs).set(status, "B"));
         assertThrows(IllegalArgumentException.class, () -> tags.at(-1));
-        assertThrows(IllegalArgumentException.class, () -> attrs.get(a -> a.getColor()));
+        assertThrows(IllegalArgumentException.class, () -> m.update().set(attrs.get(Attrs::getColor), 42).byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> attrs.get((Getter<Attrs, String>) a -> a.getColor()));
+    }
+
+    @Test void defaultCodecAndWrongTypes() {
+        var cfg = new Configuration();
+        PgJson.DEFAULT.register(cfg, Material.class);
+        assertInstanceOf(JsonbTypeHandler.class, cfg.getTypeHandlerRegistry().getTypeHandler(Attrs.class));
+        assertThrows(IllegalArgumentException.class, () -> JSON.register(cfg, Material.class));
+        assertFalse(cfg.getTypeHandlerRegistry().hasTypeHandler(java.util.Map.class));
+        assertFalse(cfg.getTypeHandlerRegistry().hasTypeHandler(List.class));
     }
 
     @Test void typedJsonbRoundTrip() throws Exception {
@@ -153,6 +163,10 @@ class PgJsonTest {
                         .set(Material::getAttrs).execute());
                 assertNull(m.findById(2L).orElseThrow().attrs);
                 assertEquals("green", m.select(Material::getAttrs).where(Material::getId).eq(1L).value().orElseThrow().color);
+                assertEquals(1, m.update().setNull(Material::getAttrs).byId(1L).execute());
+                assertNull(m.findById(1L).orElseThrow().attrs);
+                assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).byId(3L).execute());
+                assertEquals("purple", m.findById(3L).orElseThrow().attrs.color);
                 session.rollback();
                 assertEquals(0, m.select().count());
             }

@@ -67,7 +67,9 @@ final class JsonPatch {
         if (edit.op() == JsonPath.Op.APPEND)
             return "(" + current + " || " + dialect.jsonValue(column, List.of(edit.value())) + ")";
         String item = dialect.jsonValue(column, edit.value());
-        guards.add("EXISTS (SELECT 1 FROM jsonb_array_elements(" + current + ") AS j(val) WHERE j.val = " + item + ")");
+        // PostgreSQL can evaluate WHERE terms in any order. Never expand a non-array.
+        guards.add("CASE WHEN jsonb_typeof(" + current + ") = 'array' THEN EXISTS "
+                + "(SELECT 1 FROM jsonb_array_elements(" + current + ") AS j(val) WHERE j.val = " + item + ") ELSE false END");
         return "(SELECT COALESCE(jsonb_agg(j.val ORDER BY j.pos), '[]'::jsonb) FROM jsonb_array_elements("
                 + current + ") WITH ORDINALITY AS j(val, pos) WHERE j.val <> " + item + ")";
     }

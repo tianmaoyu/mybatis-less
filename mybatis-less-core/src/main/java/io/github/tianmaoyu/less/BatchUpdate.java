@@ -17,6 +17,17 @@ public final class BatchUpdate<T> extends BatchUpdateFrom<T, T> {
         return this;
     }
 
+    /** The database must enforce uniqueness on this non-null key tuple. */
+    @SafeVarargs
+    public final BatchUpdate<T> matchBy(Getter<T, ?>... fields) {
+        if (fields.length == 0) throw new IllegalArgumentException("Missing match columns");
+        changeKey();
+        for (var field : fields) match(field);
+        return this;
+    }
+
+    private <V> void match(Getter<T, V> field) { on(field, field); }
+
     public <V extends Number> BatchUpdate<T> version(Getter<T, V> field) {
         version(field, field);
         return this;

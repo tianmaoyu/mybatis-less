@@ -13,7 +13,7 @@ public final class StockCases {
             frozen_qty INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
             create_id BIGINT NOT NULL, grid_name VARCHAR(64) NOT NULL, grid_time TIMESTAMP NOT NULL,
             note VARCHAR(64) DEFAULT 'db', source_name VARCHAR(64), updated_by BIGINT,
-            db_value INTEGER NOT NULL DEFAULT 17
+            db_value INTEGER NOT NULL DEFAULT 17, UNIQUE (warehouse_id, material_code)
         )
         """;
 

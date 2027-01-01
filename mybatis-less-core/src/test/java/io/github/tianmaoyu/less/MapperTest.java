@@ -138,6 +138,14 @@ class MapperTest {
         ReservationCases.invalidInput(m);
     }
 
+    @Test void sqlStyleApi() throws Exception {
+        withDatabase((session, m) -> {
+            SqlStyleCases.run(m);
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+        });
+    }
+
     @Test void batchReservationAndRollback() throws Exception {
         withDatabase((session, m) -> ReservationCases.run(m, session::commit, session::rollback));
     }

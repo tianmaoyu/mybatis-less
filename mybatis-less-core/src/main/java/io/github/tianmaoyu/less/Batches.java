@@ -2,7 +2,6 @@ package io.github.tianmaoyu.less;
 
 import java.util.*;
 import java.util.function.ToIntFunction;
-import java.util.stream.Collectors;
 
 final class Batches {
     private Batches() {}
@@ -28,30 +27,6 @@ final class Batches {
             Object key = model.key(row, insert);
             if (key != null && !ids.add(key)) throw new IllegalArgumentException("Duplicate row key");
         }
-    }
-
-    static <T> long insert(LessMapper<T, ?> mapper, List<T> rows) {
-        if (rows.isEmpty()) return 0;
-        Model m = Model.of(mapper);
-        validate(m, rows, true);
-        var fill = mapper.fillRules().snapshot(m);
-        var cols = m.columns.stream().filter(c -> c != m.id || !m.generated).filter(fill::insertable).toList();
-        if (cols.isEmpty()) throw new IllegalArgumentException("No insertable columns");
-        String names = cols.stream().map(Model.Col::name).collect(Collectors.joining(", "));
-        fill.prepareInsert(rows);
-        return chunks(mapper, rows, cols.size(), 0, chunk -> {
-            Sql.Bind b = new Sql.Bind();
-            StringJoiner values = new StringJoiner(", ");
-            for (T row : chunk) {
-                StringJoiner tuple = new StringJoiner(", ", "(", ")");
-                for (Model.Col col : cols) {
-                    Object value = fill.insertValue(col, row);
-                    tuple.add(value == null && col.defaultIfNull() ? "DEFAULT" : b.add(value));
-                }
-                values.add(tuple.toString());
-            }
-            return mapper.lessInsert(b.finish("INSERT INTO " + m.table + " (" + names + ") VALUES " + values));
-        });
     }
 
     static long delete(LessMapper<?, ?> mapper, List<?> ids) {

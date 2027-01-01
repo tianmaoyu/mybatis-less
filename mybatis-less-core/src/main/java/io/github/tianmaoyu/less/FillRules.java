@@ -54,6 +54,8 @@ public final class FillRules {
                 throw new IllegalArgumentException("Protected column: " + col.name());
         }
 
+        boolean managed(Model.Col col) { return active.containsKey(col); }
+
         boolean insertable(Model.Col col) {
             Rule r = active.get(col);
             return !col.readOnly() && (r == null || r.mode != Mode.UPDATE);

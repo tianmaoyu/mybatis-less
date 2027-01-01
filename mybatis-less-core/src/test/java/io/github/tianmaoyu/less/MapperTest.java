@@ -4,6 +4,7 @@ import java.io.StringReader;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.InvocationHandler;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.sql.*;
 import java.util.*;
 
@@ -150,6 +151,14 @@ class MapperTest {
                     if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
                     throw new AssertionError("Unexpected SQL: " + method);
                 });
+        var limits = List.of(new Limit(1L, 1, 3), new Limit(2L, 2, 7), new Limit(3L, 3, null));
+        assertThrows(IllegalArgumentException.class, () -> m.updateFrom(limits).on(Stock::getId, Limit::id)
+                .set(Stock::getFrozenQty, Limit::bound)
+                .where(Stock::getAvailableQty).between(Limit::bound, Limit::upper).execute());
+        assertThrows(IllegalArgumentException.class, () -> m.updateFrom(limits).on(Stock::getId, Limit::id)
+                .set(Stock::getFrozenQty, Limit::bound).where(Stock::getRevision).ne(Limit::upper).execute());
+        assertThrows(IllegalStateException.class, () -> m.updateFrom(limits).on(Stock::getId, Limit::id)
+                .where(Stock::getRevision).eq(Limit::bound).execute());
         ReservationCases.invalidInput(m);
     }
 
@@ -158,6 +167,37 @@ class MapperTest {
             SqlStyleCases.run(m);
             session.rollback();
             assertEquals(0, m.xmlCount());
+        });
+    }
+
+    private record Limit(Long id, Integer bound, Integer upper) {}
+
+    @Test void rowComparisonsUseTheMatchingDetailInEveryChunk() throws Exception {
+        withDatabase((session, m) -> {
+            var lines = List.of(new Limit(1L, 4, 5), new Limit(2L, 5, 7), new Limit(3L, 6, 9));
+            record Example(Function<BatchUpdateFrom<Stock, Limit>.RowStep<Integer>, BatchUpdateFrom<Stock, Limit>> filter,
+                           List<Long> ids) {}
+            var examples = List.of(
+                    new Example(s -> s.eq(Limit::bound), List.of(2L)),
+                    new Example(s -> s.ne(Limit::bound), List.of(1L, 3L)),
+                    new Example(s -> s.gt(Limit::bound), List.of(1L)),
+                    new Example(s -> s.ge(Limit::bound), List.of(1L, 2L)),
+                    new Example(s -> s.lt(Limit::bound), List.of(3L)),
+                    new Example(s -> s.le(Limit::bound), List.of(2L, 3L)),
+                    new Example(s -> s.between(Limit::bound, Limit::upper), List.of(1L, 2L)));
+            for (var example : examples) {
+                m.insert(List.of(new Stock(1, 1, "A", 5), new Stock(2, 1, "B", 5),
+                        new Stock(3, 2, "C", 5)));
+                var step = m.updateFrom(lines).on(Stock::getId, Limit::id)
+                        .set(Stock::getFrozenQty, Limit::bound)
+                        .where(Stock::getWarehouseId).eq(1L).or(Stock::getWarehouseId).eq(2L)
+                        .and(Stock::getAvailableQty);
+                var batch = example.filter().apply(step);
+                assertEquals(example.ids().size(), batch.execute());
+                assertEquals(example.ids(), m.select(Stock::getId).where(Stock::getUpdateId).isNotNull()
+                        .orderBy(Stock::getId).asc().values());
+                session.rollback();
+            }
         });
     }
 

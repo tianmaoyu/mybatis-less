@@ -114,6 +114,48 @@ class PgStatementsTest {
     }
 
     private record Line(int warehouse, String code, int qty, int version) {}
+    private record Rule(long id, String code, String blocked, int low, int high, int amount) {}
+
+    @Test void sameRowFiltersWithValuesAndUnnest() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var rules = List.of(new Rule(1, "Box", "X", 8, 10, 2),
+                    new Rule(2, "BOX-2", "BOX-2", 11, 12, 2),
+                    new Rule(3, "box", "X", 3, 4, 1),
+                    new Rule(4, "x' OR TRUE --", "X", 3, 5, 1));
+            for (boolean unnest : List.of(false, true)) {
+                var batch = m.updateFrom(rules).on(Job::getId, Rule::id)
+                        .where(Job::getCode).eq(Rule::code)
+                        .and(Job::getCode).ne(Rule::blocked)
+                        .and(Job::getQty).gt(Rule::amount)
+                        .and(Job::getQty).ge(Rule::low)
+                        .and(Job::getRevision).lt(Rule::amount)
+                        .and(Job::getQty).le(Rule::high)
+                        .and(Job::getQty).between(Rule::low, Rule::high)
+                        .set(Job::getQty).minus(Rule::amount)
+                        .and(Job::getWarehouse).eq(1).or(Job::getWarehouse).eq(2);
+                if (unnest) batch.unnest();
+                var sql = batch.preview();
+                assertEquals(2, sql.size());
+                assertTrue(sql.get(0).sql().contains(unnest ? "FROM UNNEST" : "FROM (VALUES"));
+                assertFalse(sql.get(1).sql().contains("OR TRUE"));
+                assertEquals(2, batch.execute());
+                var first = m.findById(1L).orElseThrow();
+                var third = m.findById(3L).orElseThrow();
+                assertEquals(6, first.qty.intValue());
+                assertEquals(3, third.qty.intValue());
+                assertNotNull(first.updateTime);
+                assertEquals(first.updateTime, third.updateTime);
+                assertNull(m.findById(2L).orElseThrow().updateTime);
+                assertNull(m.findById(4L).orElseThrow().updateTime);
+                session.rollback();
+                assertThrows(BatchCountMismatchException.class, batch::executeOrThrow);
+                session.rollback();
+                assertEquals(8, m.findById(1L).orElseThrow().qty.intValue());
+            }
+        }
+    }
+
     @Test void valuesBatchPreservesGuardsAndTypedNulls() throws Exception {
         try (SqlSession session = fixture()) {
             Jobs m = session.getMapper(Jobs.class);

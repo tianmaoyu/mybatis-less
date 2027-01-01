@@ -231,6 +231,28 @@ mapper.updateBatchById(stocks)
 
 [批量预占测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/ReservationCases.java) 包括跨仓过滤、版本过期、数量不足、多块回滚、审计字段和空输入。
 
+### 同一批次，每条明细的筛选条件不同
+
+`where` 和 `and` 既能接收固定值，也能用 DTO 方法引用读取对应行的比较值。两种方式都支持 `eq`、`ne`、`gt`、`ge`、`lt`、`le`、`between`，适用于通用 CASE 和 PostgreSQL 的 VALUES、UNNEST。
+
+```java
+record Line(Long stockId, String code, Integer minQty, Integer maxQty, Integer qty) {}
+
+long changed = mapper.updateFrom(lines)
+    .on(Stock::getId, Line::stockId)
+    .decrementIfEnough(Stock::getAvailableQty, Line::qty)
+    .where(Stock::getWarehouseId).eq(warehouseId)
+    .and(Stock::getCode).eq(Line::code)
+    .and(Stock::getAvailableQty).between(Line::minQty, Line::maxQty)
+    .execute();
+```
+
+同一仓库内，只有物料编码相符、扣减前的可用量落在该明细的闭区间内且足够扣减时才会更新。例如两条库存都是 10，第一条要求 5 到 10，第二条要求 12 到 20，只有第一条符合范围。使用 PgMapper 时可在 `execute()` 前加 `unnest()`。
+
+- 逐行条件始终与匹配键、版本检查、公共条件组取 AND。公共条件之间可以使用 `or`。例如 `where(...).eq(1).or(...).eq(2).and(Stock::getCode).eq(Line::code)` 中，两条公共分支都要符合该行的编码。逐行方法引用仅用于顶层 `where`、`and`。
+- `between` 包含上下界。混合固定下界和动态上界时可拆成 `ge(0)` 和 `le(Line::maxQty)`。任一逐行比较值为 null 时，第一块 SQL 发出前就会报错。数据库中的 NULL 不匹配普通比较，需要判断空值时使用 `isNull()` 或 `isNotNull()`。
+- 允许筛选本次要写入的列，比较使用修改前的值。传入逐行条件不会增加 SET 列。需要整批成功时在事务内用 `executeOrThrow()`。
+
 ## PostgreSQL 专用扩展
 
 在根目录运行 `mvn -pl mybatis-less-postgresql -am clean install`。项目引入同版本的 `io.github.tianmaoyu:mybatis-less-postgresql`，它会传递引入 core。仅在 PostgreSQL 数据源中使用 `io.github.tianmaoyu.less.pg.PgMapper`。以下示例假定物料编码有唯一约束，主键为数据库自增。

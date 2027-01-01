@@ -7,7 +7,15 @@ import java.util.function.Function;
 
 /** Applies per-row values from R to a single table T, matched by its primary key. */
 public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>> permits BatchUpdate {
-    private enum Op { SET, ADD, SUBTRACT, GUARDED_SUBTRACT, VERSION, MINIMUM }
+    private enum Op {
+        SET, ADD, SUBTRACT, GUARDED_SUBTRACT, VERSION,
+        EQ(" = "), NE(" <> "), GT(" > "), GE(" >= "), LT(" < "), LE(" <= ");
+
+        final String comparison;
+        Op() { this(null); }
+        Op(String comparison) { this.comparison = comparison; }
+        boolean isFilter() { return comparison != null; }
+    }
     private record Change<R>(Model.Col col, Op op, Function<R, ?> source) {}
     private record Row(List<Object> keys, Object[] values) {}
     private final LessMapper<T, ?> mapper;
@@ -58,15 +66,30 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     public final class RowStep<V> extends Step<V> {
         private final Model.Col column;
         private RowStep(Model.Col col) { super("AND", col); column = col; }
-        /** A mandatory per-row lower bound, outside any optional OR expressions. */
-        public BatchUpdateFrom<T, R> ge(Function<R, V> value) {
-            changes.add(new Change<>(column, Op.MINIMUM, Objects.requireNonNull(value)));
+
+        // Row filters are always ANDed with the key and the grouped common predicates.
+        private BatchUpdateFrom<T, R> filter(Op op, Function<R, V> read) {
+            changes.add(new Change<>(column, op, Objects.requireNonNull(read)));
             return BatchUpdateFrom.this;
+        }
+
+        public BatchUpdateFrom<T, R> eq(Function<R, V> value) { return filter(Op.EQ, value); }
+        public BatchUpdateFrom<T, R> ne(Function<R, V> value) { return filter(Op.NE, value); }
+        public BatchUpdateFrom<T, R> gt(Function<R, V> value) { return filter(Op.GT, value); }
+        public BatchUpdateFrom<T, R> ge(Function<R, V> value) { return filter(Op.GE, value); }
+        public BatchUpdateFrom<T, R> lt(Function<R, V> value) { return filter(Op.LT, value); }
+        public BatchUpdateFrom<T, R> le(Function<R, V> value) { return filter(Op.LE, value); }
+
+        /** Inclusive bounds. Each bound occupies a separate input column in VALUES and UNNEST. */
+        public BatchUpdateFrom<T, R> between(Function<R, V> lower, Function<R, V> upper) {
+            Objects.requireNonNull(upper);
+            ge(lower);
+            return le(upper);
         }
     }
 
     private BatchUpdateFrom<T, R> add(Model.Col col, Op op, Function<R, ?> source) {
-        if (col == model.id || changes.stream().anyMatch(c -> c.col == col && c.op != Op.MINIMUM))
+        if (col == model.id || changes.stream().anyMatch(c -> c.col == col && !c.op.isFilter()))
             throw new IllegalArgumentException("Cannot update key or duplicate column: " + col.name());
         changes.add(new Change<>(col, op, Objects.requireNonNull(source)));
         return this;
@@ -123,8 +146,8 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 Change<R> c = changes.get(i);
                 Object v = c.source.apply(row);
                 c.col.check(v);
-                if (c.op == Op.MINIMUM) {
-                    if (v == null) throw new IllegalArgumentException("Missing lower bound");
+                if (c.op.isFilter()) {
+                    if (v == null) throw new IllegalArgumentException("Missing row filter value for " + c.col.name());
                 } else if (c.op == Op.VERSION) {
                     if (!(v instanceof Integer || v instanceof Long))
                         throw new IllegalArgumentException("Expected non-null Integer or Long version");
@@ -157,10 +180,10 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     private long run(boolean strict, java.util.function.ToIntFunction<Sql> sink) {
         if (rows.isEmpty()) return 0;
         if (keys.isEmpty()) throw new IllegalStateException("Missing ON for updateFrom");
-        if (changes.stream().allMatch(c -> c.op == Op.MINIMUM)) throw new IllegalStateException("No columns to update");
+        if (changes.stream().allMatch(c -> c.op.isFilter())) throw new IllegalStateException("No columns to update");
         var fill = mapper.fillRules().snapshot(model);
         for (var c : changes) {
-            if (c.op == Op.MINIMUM) continue;
+            if (c.op.isFilter()) continue;
             if (keys.containsKey(c.col)) throw new IllegalArgumentException("Cannot modify match key " + c.col.name());
             fill.checkEditable(c.col);
         }
@@ -250,7 +273,8 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             String name = change.col.name();
             String lhs = name + " = ";
             switch (change.op) {
-                case MINIMUM -> guards.append(" AND ").append(name).append(" >= ").append(operand(source, chunk, i, b, "NULL"));
+                case EQ, NE, GT, GE, LT, LE -> guards.append(" AND ").append(name)
+                        .append(change.op.comparison).append(operand(source, chunk, i, b, "NULL"));
                 case SET -> set.add(lhs + operand(source, chunk, i, b, name));
                 case VERSION -> {
                     set.add(lhs + name + " + 1");

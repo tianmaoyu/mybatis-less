@@ -8,6 +8,6 @@ public final class Delete<T> extends Where<T, Delete<T>> {
     public SqlPreview preview() { return SqlPreview.of(build()); }
     private Sql build() {
         Sql.Bind b = new Sql.Bind();
-        return b.finish("DELETE FROM " + model.table + filter(b, true));
+        return b.finish("DELETE FROM " + dialect.table(model.table) + filter(b, true));
     }
 }

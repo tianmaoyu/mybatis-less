@@ -4,7 +4,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 
 只给常用单表操作提供 Lambda 写法。项目原有的 XML、注解 SQL、连接池和事务继续由 MyBatis 与应用管理。运行时只直接依赖 MyBatis。没有通用 Service、字符串 SQL 入口、联表构造器、全局拦截器或额外的连接管理。
 
-[核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
+[核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [MySQL 扩展](mybatis-less-mysql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
 
 ## 安装
 
@@ -14,6 +14,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 |---|---|
 | `mybatis-less-core` | PostgreSQL 和 MySQL 通用的单表操作、分页、批处理和自动填充 |
 | `mybatis-less-postgresql` | PostgreSQL 专用的 JSONB、`RETURNING` 和 `ON CONFLICT`，依赖核心模块 |
+| `mybatis-less-mysql` | MySQL 专用的反引号标识符、`ON DUPLICATE KEY UPDATE` 和自增主键回填，依赖核心模块 |
 
 引入核心模块的 Maven 坐标如下。
 
@@ -315,6 +316,34 @@ mapper.select().where(supplier).eq("供应商A").list();
 
 完整的 JavaBean、record、审计和事务示例见 [PgJsonTest](mybatis-less-postgresql/src/test/java/io/github/tianmaoyu/less/pg/PgJsonTest.java)。
 
+## MySQL 专用扩展
+
+在 MySQL 数据源中使用 `io.github.tianmaoyu.less.mysql.MySqlMapper`，它会传递引入 `mybatis-less-core`。目标基线为 MySQL 8.4（行别名语法要求 MySQL 8.0.19+）。完整语义、行数对照与批量更新评估见 [docs/mysql.md](docs/mysql.md)。
+
+```java
+import io.github.tianmaoyu.less.mysql.MySqlMapper;
+
+public interface ProductMapper extends MySqlMapper<Product, Long> {}
+
+// 1) 冲突更新（产品 code 有唯一索引，id 为自增主键）
+long reported = productMapper.insertInto(Product::getCode, Product::getWarehouseId, Product::getQty)
+    .values(products)
+    .onDuplicateKeyUpdate(Product::getQty)
+    .execute();
+
+// 2) 单行插入并回填自增主键（要求 @Id(generated = true)）
+Product row = new Product("M-01", 1L, 10);
+int inserted = productMapper.insertWithGeneratedKey(row);
+Long id = row.id;
+```
+
+- **反引号标识符**：`MySqlMapper` 下所有继承的单表查询、更新、删除、批量和聚合都会给表名、列名加反引号，能直接使用 `order`、`rank` 等小写 MySQL 保留字。`@Table(schema = "shop", value = "order")` 渲染为 `` `shop`.`order` ``（分段引用）。列名和表名仍需符合核心的小写下划线命名规则。未使用 `MySqlMapper` 的核心 SQL 保持无引号原样。
+- **冲突语义**：使用 MySQL 8.4 推荐的行别名 `AS less_new` 生成 `ON DUPLICATE KEY UPDATE`，不触发 `VALUES()` 函数的弃用告警。MySQL 在主键或**任意** UNIQUE 约束冲突时触发更新，不接受冲突目标键参数；传入主键或组合键请务必保证指向一致。待更新列必须已选入插入列，禁止修改主键、只读列和受保护的填充列，审计列按 `FillRules` 自动处理。
+- **影响行数与返回值**：`execute()` 返回驱动报告行数之和——默认 Connector/J 下新插入为 1、值变化更新为 2、完全未变化也是 1；`useAffectedRows=true` 时未变化为 0。`update_time` 等自动更新列会让冲突行总发生变化。不支持 `returning()`，也不提供基于 `INSERT IGNORE` 的 `doNothing`（避免掩盖数据截断等其他错误）。
+- **主键回填**：`insertWithGeneratedKey` 只支持单行，要求 `@Id(generated = true)` 且主键当前为 null；支持 Long/Integer/Short/Byte 主键与自定义主键属性名/列名。底层走 MyBatis `useGeneratedKeys`，只回写主键字段、不改其他字段。使用 SIMPLE 或 REUSE 执行器，事务与回滚由调用方管理。
+- **数据源防护**：MySQL 专用的内部插入语句在 `databaseId` 明确指向 PostgreSQL、Oracle、H2 等非 MySQL 厂商时会拒绝执行。通用 CRUD 方法仍按核心 SQL 在 MySQL 上正常运行。
+- **批量更新默认仍为 CASE**：派生表 `UPDATE JOIN` 方案的参数规模与本地实测对比见 [docs/mysql.md](docs/mysql.md#4-批量更新case-与派生表的取舍0-3-评估)。
+
 ## 旧 API 兼容
 
 `query()`、`orderByAsc/Desc`、`andGroup/orGroup`、`insertBatch`、`updateBatchById(...).columns(...)` 和 `increment/decrement` 等仍可使用。升级后请重新编译业务项目。旧接口示例见 [StockCases](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java)。
@@ -342,4 +371,4 @@ mvn -B test
 
 未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。
 
-[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和事务回滚。
+[自动测试](.github/workflows/less-core.yml) 使用 PostgreSQL 17 与 MySQL 8.4。PostgreSQL 任务另外验证 RETURNING、ON CONFLICT 和 JSONB，MySQL 任务运行核心通用测试以及 `mybatis-less-mysql` 的反引号标识符、冲突更新与主键回填测试。

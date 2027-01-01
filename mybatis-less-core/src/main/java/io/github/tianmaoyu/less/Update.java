@@ -69,20 +69,20 @@ public final class Update<T, ID> extends Where<T, Update<T, ID>> {
         StringJoiner set = new StringJoiner(", ");
         changes.forEach((col, a) -> {
             fill.checkEditable(col);
-            String expr = a.op.isEmpty() ? "" : col.name() + a.op;
-            String rhs = a.value instanceof Model.Col source ? source.name()
+            String expr = a.op.isEmpty() ? "" : dialect.column(col.name()) + a.op;
+            String rhs = a.value instanceof Model.Col source ? dialect.column(source.name())
                     : a.value == null ? "NULL" : dialect.parameter(b.column(col), a.value);
-            set.add(col.name() + " = " + expr + rhs);
+            set.add(dialect.column(col.name()) + " = " + expr + rhs);
         });
         StringBuilder guards = new StringBuilder();
         edits.forEach((col, values) -> {
             fill.checkEditable(col);
             var patch = dialect.patch(b.column(col), List.copyOf(values));
-            set.add(col.name() + " = " + patch.expression());
+            set.add(dialect.column(col.name()) + " = " + patch.expression());
             for (String guard : patch.guards()) guards.append(" AND (").append(guard).append(")");
         });
         String where = filter(b, true);
-        fill.updateValues().forEach((c, v) -> set.add(c.name() + " = " + b.add(v)));
-        return b.finish("UPDATE " + model.table + " SET " + set + where + guards);
+        fill.updateValues().forEach((c, v) -> set.add(dialect.column(c.name()) + " = " + b.add(v)));
+        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + where + guards);
     }
 }

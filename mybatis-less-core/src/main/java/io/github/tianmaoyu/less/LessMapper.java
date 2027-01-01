@@ -33,8 +33,10 @@ public interface LessMapper<T, ID> {
     default List<T> findByIds(Collection<ID> ids) {
         if (ids.isEmpty()) return List.of();
         Model m = Model.of(this);
+        ColumnDialect dialect = columnDialect();
         Sql.Bind b = new Sql.Bind();
-        return lessRows(b.finish("SELECT " + m.projection + " FROM " + m.table + " WHERE " + b.in(m.id, ids)));
+        return lessRows(b.finish("SELECT " + m.projection(dialect) + " FROM " + dialect.table(m.table)
+                + " WHERE " + b.in(dialect, m.id, ids)));
     }
 
     default int insert(T row) { return Math.toIntExact(insertBatch(List.of(row))); }

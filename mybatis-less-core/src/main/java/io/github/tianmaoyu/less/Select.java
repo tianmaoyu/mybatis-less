@@ -39,16 +39,16 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     }
 
     private String columns() {
-        return projection.isEmpty() ? model.projection
-                : projection.stream().map(Model.Col::select).collect(Collectors.joining(", "));
+        return projection.isEmpty() ? model.projection(dialect)
+                : projection.stream().map(c -> c.select(dialect)).collect(Collectors.joining(", "));
     }
 
     private Sql build(Integer max, long skip, Object after) {
         if (distinct && lock) throw new IllegalStateException("Cannot lock DISTINCT results");
         Sql.Bind b = new Sql.Bind();
         String predicate = after == null ? filter(b, false)
-                : " WHERE " + model.id.name() + " > " + b.add(after) + additionalFilter(b);
-        String sql = "SELECT " + (distinct ? "DISTINCT " : "") + columns() + " FROM " + model.table + predicate;
+                : " WHERE " + dialect.column(model.id.name()) + " > " + b.add(after) + additionalFilter(b);
+        String sql = "SELECT " + (distinct ? "DISTINCT " : "") + columns() + " FROM " + dialect.table(model.table) + predicate;
         var sorting = new LinkedHashMap<>(order);
         if (distinct && !projection.isEmpty() && !projection.containsAll(order.keySet()))
             throw new IllegalArgumentException("DISTINCT requires selected order columns");
@@ -58,7 +58,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         }
         if (!sorting.isEmpty()) {
             StringJoiner keys = new StringJoiner(", ");
-            sorting.forEach((col, direction) -> keys.add(col.name() + direction));
+            sorting.forEach((col, direction) -> keys.add(dialect.column(col.name()) + direction));
             sql += " ORDER BY " + keys;
         }
         if (skip > 0 && max == null) throw new IllegalArgumentException("Use offset with limit");
@@ -95,29 +95,29 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
 
     public final long count() {
         Sql.Bind b = new Sql.Bind();
-        String from = " FROM " + model.table + filter(b, false);
+        String from = " FROM " + dialect.table(model.table) + filter(b, false);
         if (distinct) from = " FROM (SELECT DISTINCT " + columns() + from + ") less_distinct";
         return mapper.lessCount(b.finish("SELECT COUNT(*)" + from));
     }
     public final boolean exists() {
         Sql.Bind b = new Sql.Bind();
-        return mapper.lessCount(b.finish("SELECT CASE WHEN EXISTS (SELECT 1 FROM " + model.table
+        return mapper.lessCount(b.finish("SELECT CASE WHEN EXISTS (SELECT 1 FROM " + dialect.table(model.table)
                 + filter(b, false) + ") THEN 1 ELSE 0 END")) != 0;
     }
     public final BigDecimal sum(Getter<T, ? extends Number> field) { return number("SUM", field); }
     public final BigDecimal avg(Getter<T, ? extends Number> field) { return number("AVG", field); }
     private BigDecimal number(String op, Getter<T, ?> field) {
         Sql.Bind b = new Sql.Bind();
-        String expr = op + "(" + (distinct ? "DISTINCT " : "") + model.column(field).name() + ")";
-        return mapper.lessNumber(b.finish("SELECT " + expr + " FROM " + model.table + filter(b, false)));
+        String expr = op + "(" + (distinct ? "DISTINCT " : "") + dialect.column(model.column(field).name()) + ")";
+        return mapper.lessNumber(b.finish("SELECT " + expr + " FROM " + dialect.table(model.table) + filter(b, false)));
     }
     public final <V> V max(Getter<T, V> field) { return extreme("MAX", field); }
     public final <V> V min(Getter<T, V> field) { return extreme("MIN", field); }
     private <V> V extreme(String op, Getter<T, V> field) {
         Sql.Bind b = new Sql.Bind();
         Model.Col c = model.column(field);
-        String expr = op + "(" + c.name() + ") AS " + c.field().getName();
-        var rows = mapper.lessRows(b.finish("SELECT " + expr + " FROM " + model.table + filter(b, false)));
+        String expr = op + "(" + dialect.column(c.name()) + ") AS " + dialect.column(c.field().getName());
+        var rows = mapper.lessRows(b.finish("SELECT " + expr + " FROM " + dialect.table(model.table) + filter(b, false)));
         return rows.isEmpty() || rows.get(0) == null ? null : field.apply(rows.get(0));
     }
 

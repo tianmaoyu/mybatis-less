@@ -8,6 +8,9 @@ import java.util.*;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.exceptions.PersistenceException;
 import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.session.*;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +20,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class MapperTest {
     private Configuration config() {
-        Configuration cfg = new Configuration();
+        Configuration cfg = new Configuration(new Environment("test", new JdbcTransactionFactory(), new UnpooledDataSource()));
         String xml = """
             <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             "https://mybatis.org/dtd/mybatis-3-mapper.dtd">

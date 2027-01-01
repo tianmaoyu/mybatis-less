@@ -50,10 +50,15 @@ public abstract class Where<T, S extends Where<T, S>> {
         return out.toString();
     }
 
+    /** Group user predicates so OR never escapes the mandatory key and row guards. */
+    final String additionalFilter(Sql.Bind b) {
+        return parts.isEmpty() ? "" : " AND (" + render(parts, b) + ")";
+    }
+
     final String filter(Sql.Bind b, boolean required) {
         if (key != null) {
             String prefix = " WHERE " + model.id.name() + " = " + b.add(key);
-            return parts.isEmpty() ? prefix : prefix + " AND (" + render(parts, b) + ")";
+            return prefix + additionalFilter(b);
         }
         if (parts.isEmpty() && required) throw new IllegalStateException("Refusing write without WHERE");
         return parts.isEmpty() ? "" : " WHERE " + render(parts, b);

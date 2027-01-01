@@ -136,6 +136,44 @@ mapper.delete()
 
 批量新增使用多行 VALUES，批量更新使用 CASE，批量删除使用 IN。每次默认最多 500 行，可覆盖 `batchSize()`，并按单条语句 30000 个绑定参数的库内预算缩小分块。`findByIds` 和普通 IN 查询不分块。批量更新只写明示列及自动更新列，所选列的 null 也会写入。批量写返回驱动报告的影响行数之和。使用 SIMPLE 或 REUSE 执行器。**跨分块原子性需要调用方开启事务**，例如 Spring 的 `@Transactional`。
 
+## 按出库明细批量预占库存
+
+适用模型在前面 Stock 示例基础上增加非空整数字段 `frozenQty` 和 `revision` 及其 getter。每条明细都带目标库存主键、预占数量和读取时的版本号。
+
+```java
+record Detail(Long stockId, Integer qty, Integer revision) {}
+
+// 在应用服务的事务内调用，异常交由事务管理器回滚。
+@Transactional
+public long reserve(Long warehouseId, List<Detail> details) {
+    return mapper.updateBatchById(details, Detail::stockId)
+        .decrementIfEnough(Stock::getAvailableQty, Detail::qty)
+        .increment(Stock::getFrozenQty, Detail::qty)
+        .version(Stock::getRevision, Detail::revision)
+        .where(Stock::getWarehouseId).eq(warehouseId)
+        .executeOrThrow();
+}
+```
+
+库存 10 件、已冻结 0 件、版本 3，预占 4 件后变为 6、4、4。再次提交版本 3 的明细会被过滤。库存不足、版本不匹配、仓库不符或主键不存在时，整行都不修改，包括审计字段。每块生成一条单表 UPDATE，以 CASE 按主键取各行参数，条件和更新一起执行，不需要先查库存。
+
+- `execute()` 允许部分命中，返回各块驱动报告的行数之和。
+- `executeOrThrow()` 逐块核对驱动报告的行数与输入数，第一块不符即抛出 `BatchCountMismatchException`。异常中的 `expected()` 和 `actual()` 仅针对出错块。它不负责开启或回滚事务。**不要在事务内吞掉异常**，否则先前的写入可能提交。普通赋值在不同驱动下可能有未变化行的计数差异，严格场景建议配合版本递增使用。
+- 版本字段支持 Integer、Long，匹配成功后加 1。增减量须为正整数或正 BigDecimal，且与实体字段类型一致。普通 `decrement` 不校验余额，`decrementIfEnough` 额外要求余额充足。算术目标列为 NULL 时跳过该行。小数应与数据库列的精度和小数位匹配。
+- 先校验整批 ID、来源值和列权限，再分块写入。ID 不能为空或重复，按 Java 相等性判断，请使用与库内唯一规则一致的规范化主键。提取方法应当无副作用。每次执行按输入规模暂存键和值，超大批次建议由应用按事务边界分段。
+- `set(Stock::getNote, DetailWithNote::note)` 可以从包含备注的明细中直接赋值，包括 null。目标列不可重复，不能修改主键、受保护的填充列或只读列。公共字段继续按整个调用取一次值。
+- 旧实体写法继续支持，还可以追加范围条件和版本校验。所有附加条件整体加括号并与主键列表、余额和版本限制取 AND。仓库等必要条件用 `eq`，不要用会跳过空值的 `eqIfPresent`。混合 OR 条件请用 `andGroup` 明确范围。
+
+```java
+mapper.updateBatchById(stocks)
+    .columns(Stock::getAvailableQty)
+    .version(Stock::getRevision)
+    .where(Stock::getWarehouseId).eq(warehouseId)
+    .executeOrThrow();
+```
+
+[批量预占测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/ReservationCases.java) 包括跨仓过滤、版本过期、数量不足、多块回滚、审计字段和空输入。
+
 ## 从 MyBatis-Plus 迁移时的命名对照
 
 | 常见写法 | 本库对应入口 |

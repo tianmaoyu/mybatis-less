@@ -10,6 +10,7 @@ public final class StockCases {
         CREATE TEMPORARY TABLE less_stock (
             id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, material_code VARCHAR(64) NOT NULL,
             available_qty INTEGER NOT NULL CHECK (available_qty >= 0),
+            frozen_qty INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
             create_id BIGINT NOT NULL, grid_name VARCHAR(64) NOT NULL, grid_time TIMESTAMP NOT NULL,
             note VARCHAR(64) DEFAULT 'db', source_name VARCHAR(64), updated_by BIGINT,
             db_value INTEGER NOT NULL DEFAULT 17
@@ -31,6 +32,10 @@ public final class StockCases {
         public Long warehouseId;
         @Column("material_code") public String code;
         public Integer availableQty;
+        public Integer frozenQty = 0;
+        public Integer revision = 0;
+        public Integer getFrozenQty() { return frozenQty; }
+        public Integer getRevision() { return revision; }
         @Column(defaultIfNull = true) public String note;
         public String sourceName;
         @Column(readOnly = true) public Integer dbValue;

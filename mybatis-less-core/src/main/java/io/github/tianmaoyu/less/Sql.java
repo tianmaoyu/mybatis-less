@@ -19,6 +19,12 @@ public final class Sql {
     static final class Bind {
         static final int MAX = 30000;
         private final List<Object> args = new ArrayList<>();
+        int size() { return args.size(); }
+        Bind copy() {
+            Bind copy = new Bind();
+            copy.args.addAll(args);
+            return copy;
+        }
         String add(Object value) {
             if (args.size() >= MAX) throw new IllegalArgumentException("Too many parameters");
             String path = "#{s.args[" + args.size() + "]}";

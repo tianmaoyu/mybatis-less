@@ -2,6 +2,8 @@ package io.github.tianmaoyu.less;
 
 import java.io.StringReader;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.InvocationHandler;
+import java.util.function.BiConsumer;
 import java.sql.*;
 import java.util.*;
 
@@ -127,7 +129,35 @@ class MapperTest {
         assertThrows(IllegalArgumentException.class, () -> m.insert(row));
     }
 
+    @Test void validateEntireBatchBeforeSendingAnyStatement() {
+        StockMapper m = (StockMapper) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{StockMapper.class}, (proxy, method, args) -> {
+                    if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
+                    throw new AssertionError("Unexpected SQL: " + method);
+                });
+        ReservationCases.invalidInput(m);
+    }
+
+    @Test void batchReservationAndRollback() throws Exception {
+        withDatabase((session, m) -> ReservationCases.run(m, session::commit, session::rollback));
+    }
+
     @Test void databaseAndXmlWithinOneTransaction() throws Exception {
+        withDatabase((session, m) -> {
+            StockCases.run(m);
+            session.rollback();
+            m.insert(new Stock(501, 1, "X", 1));
+            assertEquals(1, m.xmlCount());
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+            assertThrows(PersistenceException.class, () -> m.insertBatch(List.of(
+                    new Stock(1, 1, "A", 1), new Stock(2, 1, "B", 2), new Stock(3, 1, "C", -1))));
+            session.rollback();
+            assertEquals(0, m.xmlCount());
+        });
+    }
+
+    private void withDatabase(BiConsumer<SqlSession, StockMapper> test) throws Exception {
         String url = System.getenv("LESS_JDBC_URL");
         assumeTrue(url != null && !url.isBlank(), "Specify LESS_JDBC_URL for database integration");
         var factory = new SqlSessionFactoryBuilder().build(config());
@@ -135,17 +165,7 @@ class MapperTest {
             try (Statement ddl = conn.createStatement()) { ddl.execute(DDL); }
             conn.setAutoCommit(false);
             try (SqlSession session = factory.openSession(conn)) {
-                StockMapper m = session.getMapper(StockMapper.class);
-                StockCases.run(m);
-                session.rollback();
-                m.insert(new Stock(501, 1, "X", 1));
-                assertEquals(1, m.xmlCount());
-                session.rollback();
-                assertEquals(0, m.xmlCount());
-                assertThrows(PersistenceException.class, () -> m.insertBatch(List.of(
-                        new Stock(1, 1, "A", 1), new Stock(2, 1, "B", 2), new Stock(3, 1, "C", -1))));
-                session.rollback();
-                assertEquals(0, m.xmlCount());
+                test.accept(session, session.getMapper(StockMapper.class));
             }
         }
     }

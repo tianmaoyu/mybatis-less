@@ -30,6 +30,11 @@ public interface LessMapper<T, ID> {
         return new BatchUpdate<>(this, List.copyOf(rows));
     }
 
+    /** Batch changes sourced from DTOs. The extractor must return the target primary key. */
+    default <R> BatchUpdateFrom<T, R> updateBatchById(List<R> rows, java.util.function.Function<R, ID> id) {
+        return new BatchUpdateFrom<>(this, List.copyOf(rows), id);
+    }
+
     default int deleteById(ID id) { return Math.toIntExact(deleteByIds(List.of(id))); }
 
     default long deleteByIds(Collection<ID> ids) {

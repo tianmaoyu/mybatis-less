@@ -29,9 +29,14 @@ public final class Sql {
         ColumnDialect.Column column(Model.Col c) {
             return new ColumnDialect.Column(c.field(), c.name(), this::add);
         }
-        String add(Object value) {
+        ColumnDialect.Column arrayColumn(Model.Col c, SqlDialect.Unnest strategy) {
+            String option = ",typeHandler=" + strategy.handler().getName();
+            return new ColumnDialect.Column(c.field(), c.name(), value -> add(value, option));
+        }
+        String add(Object value) { return add(value, ""); }
+        private String add(Object value, String option) {
             if (args.size() >= MAX) throw new IllegalArgumentException("Too many parameters");
-            String path = "#{s.args[" + args.size() + "]}";
+            String path = "#{s.args[" + args.size() + "]" + option + "}";
             args.add(value);
             return path;
         }

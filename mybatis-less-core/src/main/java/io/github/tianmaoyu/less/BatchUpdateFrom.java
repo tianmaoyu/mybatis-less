@@ -14,6 +14,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     private final List<R> rows;
     private final Map<Model.Col, Function<R, ?>> keys = new LinkedHashMap<>();
     private boolean implicitKey;
+    private SqlDialect.Unnest arrays;
     private final List<Change<R>> changes = new ArrayList<>();
 
     BatchUpdateFrom(LessMapper<T, ?> mapper, List<R> rows, Function<R, ?> id) {
@@ -137,6 +138,12 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return result;
     }
 
+    /** Opt into column-wise array binding for all chunks of this update. */
+    public BatchUpdateFrom<T, R> unnest() {
+        arrays = statements.unnest(dialect);
+        return this;
+    }
+
     public long execute() { return run(false, mapper::lessUpdate); }
     public List<SqlPreview> preview() {
         List<SqlPreview> result = new ArrayList<>();
@@ -166,10 +173,16 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             audit.append(", ").append(c.name()).append(" = ").append(fixed.add(v));
         });
         var strategy = statements.valuesStrategy();
-        int perRow = keys.size();
-        if (strategy != null) perRow += changes.size();
-        else for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
-        return Batches.chunks(mapper, data, perRow, fixed.size(), chunk -> {
+        int fixedCount = fixed.size();
+        int perRow = keys.size() + changes.size();
+        if (arrays != null) {
+            fixedCount += perRow;
+            perRow = 0;
+        } else if (strategy == null) {
+            perRow = keys.size();
+            for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
+        }
+        return Batches.chunks(mapper, data, perRow, fixedCount, chunk -> {
             Sql sql = render(chunk, fixed.copy(), scope, audit.toString(), strategy);
             int count = sink.applyAsInt(sql);
             if (strict && count >= 0 && count != chunk.size())
@@ -197,6 +210,21 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         List<String> operands = new ArrayList<>();
         for (int i = 0; i < changes.size(); i++) operands.add(alias + "." + aliases.get(k + i));
 
+        if (arrays != null) {
+            List<String> parameters = new ArrayList<>(aliases.size());
+            int keyIndex = 0;
+            for (var key : keys.keySet()) {
+                int index = keyIndex++;
+                parameters.add(arrays.array(b.arrayColumn(key, arrays), chunk.size(), i -> chunk.get(i).keys.get(index)));
+            }
+            for (int j = 0; j < changes.size(); j++) {
+                int index = j;
+                var column = b.arrayColumn(changes.get(index).col, arrays);
+                parameters.add(arrays.array(column, chunk.size(), i -> chunk.get(i).values[index]));
+            }
+            return new Source(arrays.from(parameters, alias, aliases), match.toString(), operands);
+        }
+
         StringJoiner tuples = new StringJoiner(", ");
         for (Row row : chunk) {
             StringJoiner tuple = new StringJoiner(", ", "(", ")");
@@ -214,7 +242,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     }
 
     private Sql render(List<Row> chunk, Sql.Bind b, String scope, String audit, SqlDialect.Values strategy) {
-        Source source = strategy == null ? null : values(chunk, b, strategy);
+        Source source = strategy == null && arrays == null ? null : values(chunk, b, strategy);
         StringJoiner set = new StringJoiner(", ");
         StringBuilder guards = new StringBuilder();
         for (int i = 0; i < changes.size(); i++) {

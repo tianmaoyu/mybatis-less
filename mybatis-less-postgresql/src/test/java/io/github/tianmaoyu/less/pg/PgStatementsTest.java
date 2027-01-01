@@ -142,6 +142,64 @@ class PgStatementsTest {
         }
     }
 
+    @Test void unnestBindsColumnsInOrderAndPreservesChecksAcrossChunks() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var rows = List.of(new Line(1,"Box",2,0), new Line(1,"BOX-2",3,0), new Line(2,"box",1,0));
+            var update = m.updateFrom(rows).unnest()
+                    .on(Job::getWarehouse, Line::warehouse).on(Job::getCode, Line::code)
+                    .decrementIfEnough(Job::getQty, Line::qty).version(Job::getRevision, Line::version)
+                    .where(Job::getWarehouse).ge(1);
+            var preview = update.preview();
+            assertEquals(2, preview.size());
+            assertEquals(preview.get(0).sql(), preview.get(1).sql());
+            assertTrue(preview.get(0).sql().contains("FROM UNNEST(?, ?, ?, ?)"));
+            assertFalse(preview.get(0).sql().contains("BOX-2"));
+            assertEquals(7, preview.get(0).parameters().size()); // 2 audit values, 4 arrays, 1 filter
+            assertArrayEquals(new String[]{"Box","BOX-2"}, (String[]) preview.get(0).parameters().get(3));
+            assertArrayEquals(new Integer[]{1}, (Integer[]) preview.get(1).parameters().get(4));
+            assertEquals(3, update.executeOrThrow());
+            var first = m.findById(1L).orElseThrow();
+            var last = m.findById(3L).orElseThrow();
+            assertEquals(6, first.qty.intValue());
+            assertEquals(9, m.findById(2L).orElseThrow().qty.intValue());
+            assertEquals(3, last.qty.intValue());
+            assertEquals(1, last.revision.intValue());
+            assertEquals(51L, last.updateId.longValue());
+            assertEquals(first.updateTime, last.updateTime);
+            assertEquals(0, update.execute()); // stale versions
+            session.rollback();
+            var invalid = List.of(new Line(1,"Box",1,0), new Line(1,"BOX-2",1,0), new Line(2,"box",9,0));
+            var strict = m.updateFrom(invalid).on(Job::getWarehouse, Line::warehouse).on(Job::getCode, Line::code)
+                    .decrementIfEnough(Job::getQty, Line::qty).unnest();
+            assertThrows(BatchCountMismatchException.class, strict::executeOrThrow);
+            session.rollback();
+            assertEquals(8, m.findById(1L).orElseThrow().qty.intValue());
+            assertNull(m.findById(1L).orElseThrow().updateTime);
+        }
+    }
+
+    @Test void unnestPreservesNullsAndRejectsDuplicateKeysBeforeWriting() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            assertEquals(0, m.updateFrom(List.<Long>of()).unnest().on(Job::getId, v -> v)
+                    .set(Job::getQty, v -> 5).execute());
+            assertThrows(IllegalArgumentException.class, () -> m.updateFrom(List.of(1L,2L,1L))
+                    .on(Job::getId, v -> v).set(Job::getQty, v -> 5).unnest().execute());
+            assertNull(m.findById(1L).orElseThrow().updateId);
+            String special = "O'Reilly, {齿轮} \"A\" \\ B";
+            assertEquals(2, m.updateFrom(List.of(1L, 2L, 3L)).on(Job::getId, v -> v)
+                    .set(Job::getQty, v -> null).set(Job::getCode, v -> v == 1L ? special : null)
+                    .unnest().where(Job::getWarehouse).eq(1).execute());
+            var one = m.findById(1L).orElseThrow();
+            assertEquals(special, one.code);
+            assertNull(one.qty);
+            assertNull(m.findById(2L).orElseThrow().code);
+            assertNull(m.findById(2L).orElseThrow().qty);
+            assertNull(m.findById(3L).orElseThrow().updateId);
+        }
+    }
+
     @Test void twoSessionsSkipOrRejectLockedRows() throws Exception {
         // A temporary table is session-local. Use a unique schema visible to both workers.
         String schema = "less_" + UUID.randomUUID().toString().replace("-", "");

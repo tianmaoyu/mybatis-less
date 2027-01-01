@@ -1,6 +1,8 @@
 package io.github.tianmaoyu.less;
 
 import java.util.List;
+import java.util.function.IntFunction;
+import org.apache.ibatis.type.TypeHandler;
 
 /** Optional statement features. Unsupported operations fail before a mapper sends SQL. */
 public interface SqlDialect {
@@ -19,6 +21,14 @@ public interface SqlDialect {
     interface Values {
         String typedNull(String table, String column);
         String from(String tuples, String alias, List<String> aliases);
+    }
+
+    /** One JDBC array for each key or input column in a chunk. */
+    default Unnest unnest(ColumnDialect columns) { throw unsupported("unnest"); }
+    interface Unnest {
+        Class<? extends TypeHandler<?>> handler();
+        String array(ColumnDialect.Column column, int size, IntFunction<Object> read);
+        String from(List<String> parameters, String alias, List<String> aliases);
     }
 
     private static UnsupportedOperationException unsupported(String feature) {

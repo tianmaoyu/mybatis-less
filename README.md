@@ -269,7 +269,29 @@ var removed = stockMapper.delete()
 - `returning()` 返回实际更新后的实体或删除前的实体。`returning(Stock::getId)` 只取一列，返回列表。多行结果无顺序保证。
 - `returningOne()` 在发送 SQL 前要求 `byId` 或顶层主键等值条件，拒绝可能扩大范围的顶层 OR。数据库应保证该键唯一。
 - `ifChanged()` 使用 `IS DISTINCT FROM` 比较业务列与赋值表达式，支持 NULL、算术和 JSONB 局部修改。所有业务值相同时更新 0 行，数据库中的审计字段保持原样。返回 0 也可能是查询条件未命中。
-- `updateFrom(details)` 和 `update(rows)` 在 PgMapper 上自动使用 `UPDATE … FROM (VALUES …)`，按内存明细生成参数。匹配键应有唯一约束，重复输入键会被拒绝。原有版本、余额、审计和事务规则继续适用。
+- `updateFrom(details)` 和 `update(rows)` 在 PgMapper 上默认使用 `UPDATE … FROM (VALUES …)`，按内存明细生成参数。匹配键应有唯一约束，重复输入键会被拒绝。原有版本、余额、审计和事务规则继续适用。
+
+### PostgreSQL 大批量更新
+
+默认继续使用 `VALUES`。输入行多、每行参数多时，可在同一条链上加 `unnest()`，将每个匹配列和输入列各绑定为一个 JDBC 数组。以下示例中，500 条明细的主键、扣减量和预期版本合计用 3 个数组参数，`VALUES` 需要 1500 个参数。范围条件和自动填充参数另外计算。
+
+```java
+record Line(Long id, Integer qty, Integer revision) {}
+
+long affected = stockMapper.updateFrom(lines)
+        .on(Stock::getId, Line::id)
+        .decrementIfEnough(Stock::getAvailableQty, Line::qty)
+        .version(Stock::getRevision, Line::revision)
+        .unnest()
+        .where(Stock::getWarehouseId).eq(warehouseId)
+        .executeOrThrow();
+```
+
+上例假定库存实体还有 `Integer revision` 和对应 getter。批量覆盖实体列可写成 `stockMapper.update(rows).set(Stock::getCode).unnest().execute()`。调用 `preview()` 可查看分块 SQL 和按 JDBC 顺序排列的参数，数组中的 null 保留原行位置。
+
+- 仍按 `batchSize()` 分块，默认每块 500 行。复合键、重复键检查、库存下限、版本校验和自动填充与默认策略相同。多块写入需要外部事务，`executeOrThrow()` 异常要触发回滚。
+- 支持 String、Boolean、常用数值类型、UUID、LocalDate、LocalTime、LocalDateTime、OffsetDateTime，以及 `@Jsonb` 标注的整列对象。数组绑定按实体字段类型选择，专有枚举或依赖自定义标量 TypeHandler 的字段请保留默认写法。JSONB 对象沿用当前 Mapper 的编解码器。
+- `unnest()` 只用于 PostgreSQL 批量更新。普通 `LessMapper` 会在发送 SQL 前拒绝它。较少参数不保证所有批次都更快，请按实际数据量和列类型选择。
 
 ### 并发领取任务
 

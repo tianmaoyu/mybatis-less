@@ -169,6 +169,10 @@ class PgJsonTest {
                 assertNull(m.findById(1L).orElseThrow().attrs);
                 assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).byId(3L).execute());
                 assertEquals("purple", m.findById(3L).orElseThrow().attrs.color);
+                assertEquals(2, m.update(List.of(new Material(1, sample("blue", 7)), new Material(3, null)))
+                        .set(Material::getAttrs).unnest().executeOrThrow());
+                assertEquals("blue", m.findById(1L).orElseThrow().attrs.color);
+                assertNull(m.findById(3L).orElseThrow().attrs);
                 session.rollback();
                 assertEquals(0, m.select().count());
             }

@@ -18,7 +18,7 @@ public final class PgJson implements ColumnDialect {
         static final JsonCodec CODEC = new JacksonCodec(new com.fasterxml.jackson.databind.ObjectMapper()
                 .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES));
     }
-    private JsonCodec codec() { return custom == null ? Defaults.CODEC : custom; }
+    JsonCodec codec() { return custom == null ? Defaults.CODEC : custom; }
 
     public static <T, V> JsonPath<T, V> json(Getter<T, V> column) { return new JsonPath<>(column); }
 

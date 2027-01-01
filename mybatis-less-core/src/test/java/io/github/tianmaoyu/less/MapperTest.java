@@ -75,6 +75,7 @@ class MapperTest {
                     if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
                     throw new AssertionError("Unexpected SQL: " + method);
                 });
+        assertThrows(UnsupportedOperationException.class, () -> m.updateFrom(List.of(1L)).unnest());
         assertThrows(UnsupportedOperationException.class, () -> m.select().where(Stock::getCode).ilike("m%"));
         assertThrows(UnsupportedOperationException.class, () -> m.select().distinctOn(Stock::getCode));
         assertThrows(UnsupportedOperationException.class, () -> m.select().forUpdate().nowait());

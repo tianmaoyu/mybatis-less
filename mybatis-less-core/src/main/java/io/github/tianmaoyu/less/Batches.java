@@ -8,7 +8,9 @@ final class Batches {
 
     static <T> long chunks(LessMapper<?, ?> mapper, List<T> rows, int perRow, int fixed,
                            ToIntFunction<List<T>> execute) {
-        int size = Math.min(mapper.batchSize(), (Sql.Bind.MAX - fixed) / Math.max(perRow, 1));
+        if (fixed > Sql.Bind.MAX) throw new IllegalArgumentException("Too many fixed batch parameters");
+        int size = mapper.batchSize();
+        if (perRow > 0) size = Math.min(size, (Sql.Bind.MAX - fixed) / perRow);
         if (size < 1) throw new IllegalArgumentException("Invalid batch size or parameter budget");
         long total = 0;
         for (int start = 0; start < rows.size();) {

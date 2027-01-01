@@ -115,7 +115,8 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 if (part == null) throw new IllegalArgumentException("Missing match column: " + col.name());
                 key.add(part);
             });
-            if (!seen.add(key)) throw new IllegalArgumentException("Duplicate batch key");
+            var normalized = key.stream().map(v -> v instanceof BigDecimal d ? d.stripTrailingZeros() : v).toList();
+            if (!seen.add(normalized)) throw new IllegalArgumentException("Duplicate batch key");
             Object[] values = new Object[changes.size()];
             for (int i = 0; i < changes.size(); i++) {
                 Change<R> c = changes.get(i);
@@ -164,10 +165,12 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             if (keys.containsKey(c)) throw new IllegalArgumentException("Auto-filled match key: " + c.name());
             audit.append(", ").append(c.name()).append(" = ").append(fixed.add(v));
         });
+        var strategy = statements.valuesStrategy();
         int perRow = keys.size();
-        for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
+        if (strategy != null) perRow += changes.size();
+        else for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
         return Batches.chunks(mapper, data, perRow, fixed.size(), chunk -> {
-            Sql sql = render(chunk, fixed.copy(), scope, audit.toString());
+            Sql sql = render(chunk, fixed.copy(), scope, audit.toString(), strategy);
             int count = sink.applyAsInt(sql);
             if (strict && count >= 0 && count != chunk.size())
                 throw new BatchCountMismatchException(chunk.size(), count);
@@ -175,7 +178,43 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         });
     }
 
-    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String audit) {
+    private record Source(String from, String match, List<String> operands) {}
+
+    /** Keep generated names disjoint from unqualified entity columns used by WHERE and SET. */
+    private Source values(List<Row> chunk, Sql.Bind b, SqlDialect.Values strategy) {
+        var names = new HashSet<String>();
+        model.columns.forEach(c -> names.add(c.name()));
+        names.add(model.table.substring(model.table.lastIndexOf('.') + 1));
+        String alias = "_less_data";
+        while (names.contains(alias)) alias += "_";
+        List<String> aliases = new ArrayList<>();
+        for (int i = 0; aliases.size() < keys.size() + changes.size(); i++) {
+            if (!names.contains("_less_" + i)) aliases.add("_less_" + i);
+        }
+        StringJoiner match = new StringJoiner(" AND ");
+        int k = 0;
+        for (var key : keys.keySet()) match.add(key.name() + " = " + alias + "." + aliases.get(k++));
+        List<String> operands = new ArrayList<>();
+        for (int i = 0; i < changes.size(); i++) operands.add(alias + "." + aliases.get(k + i));
+
+        StringJoiner tuples = new StringJoiner(", ");
+        for (Row row : chunk) {
+            StringJoiner tuple = new StringJoiner(", ", "(", ")");
+            int index = 0;
+            for (var key : keys.keySet()) tuple.add(dialect.parameter(b.column(key), row.keys.get(index++)));
+            for (int i = 0; i < changes.size(); i++) {
+                var col = changes.get(i).col;
+                Object value = row.values[i];
+                tuple.add(value == null ? strategy.typedNull(model.table, col.name())
+                        : dialect.parameter(b.column(col), value));
+            }
+            tuples.add(tuple.toString());
+        }
+        return new Source(strategy.from(tuples.toString(), alias, aliases), match.toString(), operands);
+    }
+
+    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String audit, SqlDialect.Values strategy) {
+        Source source = strategy == null ? null : values(chunk, b, strategy);
         StringJoiner set = new StringJoiner(", ");
         StringBuilder guards = new StringBuilder();
         for (int i = 0; i < changes.size(); i++) {
@@ -183,31 +222,34 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             String name = change.col.name();
             String lhs = name + " = ";
             switch (change.op) {
-                case MINIMUM -> guards.append(" AND ").append(name).append(" >= ").append(cases(chunk, i, b, "NULL"));
-                case SET -> set.add(lhs + cases(chunk, i, b, name));
+                case MINIMUM -> guards.append(" AND ").append(name).append(" >= ").append(operand(source, chunk, i, b, "NULL"));
+                case SET -> set.add(lhs + operand(source, chunk, i, b, name));
                 case VERSION -> {
                     set.add(lhs + name + " + 1");
-                    guards.append(" AND ").append(name).append(" = ").append(cases(chunk, i, b, "NULL"));
+                    guards.append(" AND ").append(name).append(" = ").append(operand(source, chunk, i, b, "NULL"));
                 }
                 case ADD, SUBTRACT, GUARDED_SUBTRACT -> {
                     String sign = change.op == Op.ADD ? " + " : " - ";
-                    set.add(lhs + name + sign + cases(chunk, i, b, "0"));
+                    set.add(lhs + name + sign + operand(source, chunk, i, b, "0"));
                     guards.append(" AND ").append(name);
                     if (change.op == Op.GUARDED_SUBTRACT)
-                        guards.append(" >= ").append(cases(chunk, i, b, "NULL"));
+                        guards.append(" >= ").append(operand(source, chunk, i, b, "NULL"));
                     else guards.append(" IS NOT NULL");
                 }
             }
         }
         String predicate;
-        if (keys.size() == 1) {
+        if (source != null) {
+            predicate = source.match;
+        } else if (keys.size() == 1) {
             predicate = b.in(keys.keySet().iterator().next(), chunk.stream().map(r -> r.keys.get(0)).toList());
         } else {
             StringJoiner terms = new StringJoiner(" OR ", "(", ")");
             for (var row : chunk) terms.add(match(row, b));
             predicate = terms.toString();
         }
-        return b.finish("UPDATE " + model.table + " SET " + set + audit + " WHERE " + predicate + scope + guards);
+        return b.finish("UPDATE " + model.table + " SET " + set + audit
+                + (source == null ? "" : source.from) + " WHERE " + predicate + scope + guards);
     }
 
     private String match(Row row, Sql.Bind b) {
@@ -217,7 +259,8 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return term.toString();
     }
 
-    private String cases(List<Row> chunk, int index, Sql.Bind b, String fallback) {
+    private String operand(Source source, List<Row> chunk, int index, Sql.Bind b, String fallback) {
+        if (source != null) return source.operands.get(index);
         StringBuilder expr = new StringBuilder("CASE");
         boolean single = keys.size() == 1;
         if (single) expr.append(" ").append(keys.keySet().iterator().next().name());

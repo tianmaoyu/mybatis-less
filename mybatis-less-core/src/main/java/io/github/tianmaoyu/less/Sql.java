@@ -15,6 +15,7 @@ public final class Sql {
 
     public static String provideSql(@Param("s") Sql sql) { return sql.text; }
     public List<Object> getArgs() { return args; }
+    Sql suffix(String clause) { return new Sql(text + clause, args); }
 
     static final class Bind {
         static final int MAX = 30000;

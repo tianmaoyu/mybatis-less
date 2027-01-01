@@ -8,10 +8,18 @@ public abstract class Where<T, S extends Where<T, S>> {
     final Model model;
     private Object key;
     private boolean optional;
+    private boolean keyEquality, hasOr;
+    final SqlDialect statements;
     private final List<Function<Sql.Bind, String>> parts = new ArrayList<>();
     final ColumnDialect dialect;
-    Where(LessMapper<T, ?> mapper) { this(Model.of(mapper), mapper.columnDialect()); }
-    private Where(Model model, ColumnDialect dialect) { this.model = model; this.dialect = dialect; }
+    Where(LessMapper<T, ?> mapper) { this(Model.of(mapper), mapper.columnDialect(), mapper.sqlDialect()); }
+    private Where(Model model, ColumnDialect dialect, SqlDialect statements) {
+        this.model = model;
+        this.dialect = dialect;
+        this.statements = statements;
+    }
+
+    final boolean singleKey() { return key != null || (keyEquality && !hasOr); }
 
     @SuppressWarnings("unchecked")
     final S self() { return (S) this; }
@@ -24,6 +32,7 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     private S append(String connector, Function<Sql.Bind, String> term) {
+        if (!parts.isEmpty() && connector.equals("OR")) hasOr = true;
         String prefix = parts.isEmpty() ? "" : " " + connector + " ";
         parts.add(b -> prefix + term.apply(b));
         return self();
@@ -65,7 +74,7 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     private S group(String connector, Consumer<Group<T>> callback, boolean skipMissing) {
-        Group<T> child = new Group<>(model, dialect);
+        Group<T> child = new Group<>(model, dialect, statements);
         Where<T, Group<T>> nested = child;
         nested.optional = skipMissing;
         callback.accept(child);
@@ -74,7 +83,7 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     public static final class Group<T> extends Where<T, Group<T>> {
-        private Group(Model model, ColumnDialect dialect) { super(model, dialect); }
+        private Group(Model model, ColumnDialect dialect, SqlDialect statements) { super(model, dialect, statements); }
     }
 
     private static String render(List<Function<Sql.Bind, String>> terms, Sql.Bind b) {
@@ -129,6 +138,7 @@ public abstract class Where<T, S extends Where<T, S>> {
         private S compare(String op, V value) {
             if (missing(value)) return self();
             check(value);
+            if (path == null && col == model.id && op.equals(" = ")) keyEquality = true;
             return append(connector, b -> left(b) + op + argument(b, value));
         }
         public S eq(V value) { return compare(" = ", value); }
@@ -144,6 +154,11 @@ public abstract class Where<T, S extends Where<T, S>> {
             if (missing(pattern)) return self();
             if (!(pattern instanceof String)) throw new IllegalArgumentException("Expected string pattern");
             return compare(" LIKE ", pattern);
+        }
+        public S ilike(V pattern) {
+            if (missing(pattern)) return self();
+            if (!(pattern instanceof String)) throw new IllegalArgumentException("Expected string pattern");
+            return compare(statements.ilike(), pattern);
         }
         public S between(V from, V to) {
             if (missing(from) || missing(to)) return self();

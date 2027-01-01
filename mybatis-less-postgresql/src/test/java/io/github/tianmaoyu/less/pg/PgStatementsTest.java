@@ -1,0 +1,184 @@
+package io.github.tianmaoyu.less.pg;
+
+import io.github.tianmaoyu.less.*;
+import java.sql.*;
+import java.time.LocalDateTime;
+import java.util.*;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.exceptions.PersistenceException;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.*;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+class PgStatementsTest {
+    @Table("less_job")
+    public static class Job {
+        public Long id;
+        public String code;
+        public Integer warehouse;
+        public Integer qty;
+        public Integer revision;
+        public Long updateId;
+        public LocalDateTime updateTime;
+        public Long getId() { return id; }
+        public String getCode() { return code; }
+        public Integer getWarehouse() { return warehouse; }
+        public Integer getQty() { return qty; }
+        public Integer getRevision() { return revision; }
+    }
+    public interface Jobs extends PgMapper<Job, Long> {
+        @Override default FillRules fillRules() { return FillRules.audit(() -> 51L, () -> "Ada"); }
+        @Override default int batchSize() { return 2; }
+    }
+    private static final String TABLE = "less_job (id bigint PRIMARY KEY, code text, warehouse int, qty int,"
+            + "revision int DEFAULT 0, update_id bigint, update_time timestamp, UNIQUE (warehouse,code))";
+    private static final String DATA = "INSERT INTO less_job(id,code,warehouse,qty) VALUES"
+            + " (1,'Box',1,8),(2,'BOX-2',1,12),(3,'box',2,4),(4,NULL,2,4)";
+
+    private Connection connect() throws SQLException {
+        String url = System.getenv("LESS_JDBC_URL");
+        assumeTrue(url != null && url.startsWith("jdbc:postgresql:"));
+        return DriverManager.getConnection(url, System.getenv("LESS_USER"), System.getenv("LESS_PASSWORD"));
+    }
+
+    private SqlSession session(Connection conn) throws SQLException {
+        var cfg = new Configuration(new Environment("pg", new JdbcTransactionFactory(), new UnpooledDataSource()));
+        cfg.addMapper(Jobs.class);
+        conn.setAutoCommit(false);
+        return new SqlSessionFactoryBuilder().build(cfg).openSession(conn);
+    }
+
+    private SqlSession fixture() throws SQLException {
+        Connection conn = connect();
+        try (Statement s = conn.createStatement()) {
+            s.execute("CREATE TEMPORARY TABLE " + TABLE);
+            s.execute(DATA);
+            return session(conn);
+        } catch (RuntimeException | SQLException e) {
+            conn.close();
+            throw e;
+        }
+    }
+
+    @Test void returningAndChangeDetection() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            assertEquals(0, m.update().set(Job::getCode, "Box").byId(1L).ifChanged().execute());
+            assertNull(m.findById(1L).orElseThrow().updateTime);
+            assertTrue(m.update().setNull(Job::getCode).byId(4L).ifChanged().returning().isEmpty());
+            Job saved = m.update().set(Job::getQty).minus(3).where(Job::getId).eq(1L)
+                    .and(Job::getQty).ge(3).ifChanged().returningOne().orElseThrow();
+            assertEquals(5, saved.qty.intValue());
+            assertEquals(51L, saved.updateId.longValue());
+            assertNotNull(saved.updateTime);
+            assertEquals(5, m.findById(1L).orElseThrow().qty.intValue());
+            assertEquals(List.of(4L), m.update().set(Job::getCode, "New").set(Job::getQty, 4)
+                    .byId(4L).ifChanged().returning(Job::getId));
+            assertEquals(Collections.singletonList(null), m.update().setNull(Job::getCode).byId(4L)
+                    .ifChanged().returning(Job::getCode));
+            assertThrows(IllegalStateException.class, () -> m.update().setNull(Job::getCode).returning());
+            assertThrows(IllegalStateException.class, () -> m.delete().where(Job::getId).eq(1L)
+                    .or(Job::getWarehouse).eq(2).returningOne());
+            assertEquals(4, m.select().count());
+            assertEquals("Box", m.delete().where(Job::getId).eq(1L).returningOne().orElseThrow().code);
+            assertTrue(m.delete().where(Job::getId).eq(1L).returningOne().isEmpty());
+            assertEquals(Set.of(3L,4L), new HashSet<>(m.delete().where(Job::getWarehouse).eq(2).returning(Job::getId)));
+            session.rollback();
+            assertEquals(4, m.select().count());
+            assertEquals(8, m.findById(1L).orElseThrow().qty.intValue());
+        }
+    }
+
+    @Test void groupWinnersAndBoundPatterns() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var q = m.select().distinctOn(Job::getWarehouse).orderBy(Job::getQty).desc();
+            assertEquals(List.of(2L,3L), q.list().stream().map(r -> r.id).toList());
+            assertEquals(2, q.count());
+            assertEquals(3L, q.page(2,1).records().get(0).id.longValue());
+            assertEquals(List.of("box","BOX-2"), m.select(Job::getCode).distinctOn(Job::getWarehouse)
+                    .where(Job::getCode).ilike("BoX%").orderByDesc(Job::getWarehouse).orderByDesc(Job::getQty).values());
+            var pattern = "x%' OR TRUE --";
+            var match = m.select().where(Job::getCode).ilike(pattern);
+            assertEquals(List.of(pattern), match.preview().parameters());
+            assertEquals(0, match.count());
+            assertEquals(3, m.select().where(Job::getCode).ilike("%box%").count());
+            assertThrows(IllegalStateException.class, () -> q.forUpdate().list());
+            assertThrows(IllegalStateException.class, () -> m.select().skipLocked());
+            assertThrows(IllegalStateException.class, () -> m.select().forUpdate().skipLocked().nowait());
+            assertThrows(IllegalStateException.class, () -> m.select().forUpdate().skipLocked().slice(1,1));
+        }
+    }
+
+    private record Line(int warehouse, String code, int qty, int version) {}
+    @Test void valuesBatchPreservesGuardsAndTypedNulls() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var input = List.of(new Line(1,"Box",3,0), new Line(1,"BOX-2",2,1), new Line(2,"box",20,0));
+            var batch = m.updateFrom(input).on(Job::getWarehouse, Line::warehouse).on(Job::getCode, Line::code)
+                    .decrementIfEnough(Job::getQty, Line::qty).version(Job::getRevision, Line::version)
+                    .where(Job::getWarehouse).eq(1).or(Job::getWarehouse).eq(2);
+            assertEquals(2, batch.preview().size());
+            assertTrue(batch.preview().get(0).sql().contains("FROM (VALUES"));
+            assertFalse(batch.preview().get(0).sql().contains("CASE"));
+            assertEquals(1, batch.execute());
+            var changed = m.findById(1L).orElseThrow();
+            assertEquals(5, changed.qty.intValue());
+            assertEquals(1, changed.revision.intValue());
+            assertNotNull(changed.updateTime);
+            assertNull(m.findById(2L).orElseThrow().updateTime);
+            assertNull(m.findById(3L).orElseThrow().updateId);
+            assertThrows(BatchCountMismatchException.class, batch::executeOrThrow);
+            session.rollback();
+            assertEquals(2, m.updateFrom(List.of(1L,2L)).on(Job::getId, id -> id)
+                    .set(Job::getQty, id -> null).executeOrThrow());
+            assertNull(m.findById(1L).orElseThrow().qty);
+            assertEquals(4, m.findById(3L).orElseThrow().qty.intValue());
+            assertThrows(IllegalArgumentException.class, () -> m.updateFrom(List.of(2L,2L))
+                    .on(Job::getId, id -> id).set(Job::getQty, id -> 7).execute());
+        }
+    }
+
+    @Test void twoSessionsSkipOrRejectLockedRows() throws Exception {
+        // A temporary table is session-local. Use a unique schema visible to both workers.
+        String schema = "less_" + UUID.randomUUID().toString().replace("-", "");
+        try (Connection admin = connect(); Statement ddl = admin.createStatement()) {
+            ddl.execute("CREATE SCHEMA " + schema);
+            try {
+                ddl.execute("CREATE TABLE " + schema + "." + TABLE);
+                ddl.execute(DATA.replace("less_job", schema + ".less_job"));
+                try (SqlSession first = session(connect()); SqlSession second = session(connect())) {
+                    for (var worker : List.of(first, second)) {
+                        try (Statement s = worker.getConnection().createStatement()) {
+                            s.execute("SET LOCAL search_path TO " + schema);
+                            s.execute("SET LOCAL lock_timeout = '3s'");
+                        }
+                    }
+                    Jobs a = first.getMapper(Jobs.class), b = second.getMapper(Jobs.class);
+                    assertEquals(1L, a.select().where(Job::getId).eq(1L).forUpdate().one().orElseThrow().id.longValue());
+                    var take = b.select().orderBy(Job::getId).asc().limit(1).forUpdate().skipLocked();
+                    assertEquals(2L, take.list().get(0).id.longValue());
+                    first.rollback();
+                    assertEquals(1L, take.list().get(0).id.longValue());
+                    try (Statement s = first.getConnection().createStatement()) {
+                        s.execute("SET LOCAL search_path TO " + schema);
+                        s.execute("SET LOCAL lock_timeout = '3s'");
+                    }
+                    var e = assertThrows(PersistenceException.class,
+                            () -> a.select().where(Job::getId).eq(1L).forUpdate().nowait().list());
+                    Throwable root = e;
+                    while (root.getCause() != null) root = root.getCause();
+                    assertEquals("55P03", assertInstanceOf(SQLException.class, root).getSQLState());
+                    first.rollback(true);
+                    second.rollback(true);
+                }
+            } finally {
+                ddl.execute("DROP TABLE IF EXISTS " + schema + ".less_job");
+                ddl.execute("DROP SCHEMA " + schema);
+            }
+        }
+    }
+}

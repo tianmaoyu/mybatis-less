@@ -10,14 +10,39 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     final Set<Model.Col> projection = new LinkedHashSet<>();
     private final Map<Model.Col, String> order = new LinkedHashMap<>();
     private boolean distinct, lock;
+    private final Set<Model.Col> groupKeys = new LinkedHashSet<>();
+    private String waitPolicy = "";
     private Integer limit;
     private long offset;
 
     Select(LessMapper<T, ?> mapper) { super(mapper); this.mapper = mapper; }
 
     public final S optional(Consumer<Group<T>> group) { return optionalGroup(group); }
-    public final S distinct() { distinct = true; return self(); }
+    public final S distinct() {
+        if (!groupKeys.isEmpty()) throw new IllegalStateException("Do not mix distinct and distinctOn");
+        distinct = true;
+        return self();
+    }
+    @SafeVarargs
+    public final S distinctOn(Getter<T, ?>... fields) {
+        if (distinct || !groupKeys.isEmpty() || fields.length == 0)
+            throw new IllegalArgumentException("Specify distinctOn once with at least one field");
+        Set<Model.Col> keys = new LinkedHashSet<>();
+        for (var field : fields) {
+            if (!keys.add(model.column(field))) throw new IllegalArgumentException("Duplicate distinctOn key");
+        }
+        statements.distinctOn(keys.stream().map(Model.Col::name).toList());
+        groupKeys.addAll(keys);
+        return self();
+    }
     public final S forUpdate() { lock = true; return self(); }
+    public final S skipLocked() { return waitPolicy(true); }
+    public final S nowait() { return waitPolicy(false); }
+    private S waitPolicy(boolean skip) {
+        if (!lock || !waitPolicy.isEmpty()) throw new IllegalStateException("Choose one policy after forUpdate()");
+        waitPolicy = statements.waitPolicy(skip);
+        return self();
+    }
     public final S limit(int n) {
         if (n < 1) throw new IllegalArgumentException("Limit must be positive");
         limit = n;
@@ -44,12 +69,20 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     }
 
     private Sql build(Integer max, long skip, Object after) {
-        if (distinct && lock) throw new IllegalStateException("Cannot lock DISTINCT results");
+        if (lock && (distinct || !groupKeys.isEmpty())) throw new IllegalStateException("Cannot lock DISTINCT results");
+        if (!waitPolicy.isEmpty() && skip != 0) throw new IllegalStateException("Use limit without offset for locking reads");
         Sql.Bind b = new Sql.Bind();
         String predicate = after == null ? filter(b, false)
                 : " WHERE " + model.id.name() + " > " + b.add(after) + additionalFilter(b);
-        String sql = "SELECT " + (distinct ? "DISTINCT " : "") + columns() + " FROM " + model.table + predicate;
-        var sorting = new LinkedHashMap<>(order);
+        String prefix = distinct ? "DISTINCT " : "";
+        var sorting = new LinkedHashMap<Model.Col, String>();
+        if (!groupKeys.isEmpty()) {
+            prefix = statements.distinctOn(groupKeys.stream().map(Model.Col::name).toList());
+            for (var key : groupKeys) sorting.put(key, order.getOrDefault(key, " ASC"));
+        }
+        String sql = "SELECT " + prefix + columns() + " FROM " + model.table + predicate;
+        sorting.putAll(order);
+        if (!groupKeys.isEmpty()) sorting.putIfAbsent(model.id, " ASC");
         if (distinct && !projection.isEmpty() && !projection.containsAll(order.keySet()))
             throw new IllegalArgumentException("DISTINCT requires selected order columns");
         if (max != null) {
@@ -63,11 +96,14 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         }
         if (skip > 0 && max == null) throw new IllegalArgumentException("Use offset with limit");
         if (max != null) sql += " LIMIT " + b.add(max) + " OFFSET " + b.add(skip);
-        return b.finish(sql + (lock ? " FOR UPDATE" : ""));
+        return b.finish(sql + (lock ? " FOR UPDATE" + waitPolicy : ""));
     }
 
     public final SqlPreview preview() { return SqlPreview.of(build(limit, offset, null)); }
-    final List<T> rawRows() { return mapper.lessRows(build(limit, offset, null)); }
+    private List<T> read(Sql sql) {
+        return lock ? statements.lockRows(mapper, sql) : mapper.lessRows(sql);
+    }
+    final List<T> rawRows() { return read(build(limit, offset, null)); }
     private List<T> entities(List<T> rows) {
         // MyBatis may return a null element for a projection containing only SQL NULL.
         if (rows.stream().noneMatch(Objects::isNull)) return rows;
@@ -88,7 +124,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final Optional<T> first() { return fetchOne(1); }
     public final Optional<T> one() { return fetchOne(2); }
     private Optional<T> fetchOne(int max) {
-        List<T> rows = mapper.lessRows(build(limit == null ? max : Math.min(limit, max), offset, null));
+        List<T> rows = read(build(limit == null ? max : Math.min(limit, max), offset, null));
         if (rows.size() > 1) throw new IllegalStateException("Expected at most one row");
         return Optional.ofNullable(rows.isEmpty() ? null : rows.get(0));
     }
@@ -96,7 +132,10 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final long count() {
         Sql.Bind b = new Sql.Bind();
         String from = " FROM " + model.table + filter(b, false);
-        if (distinct) from = " FROM (SELECT DISTINCT " + columns() + from + ") less_distinct";
+        if (!groupKeys.isEmpty()) {
+            String keys = groupKeys.stream().map(Model.Col::name).collect(Collectors.joining(", "));
+            from = " FROM (SELECT DISTINCT " + keys + from + ") less_groups";
+        } else if (distinct) from = " FROM (SELECT DISTINCT " + columns() + from + ") less_distinct";
         return mapper.lessCount(b.finish("SELECT COUNT(*)" + from));
     }
     public final boolean exists() {
@@ -107,6 +146,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final BigDecimal sum(Getter<T, ? extends Number> field) { return number("SUM", field); }
     public final BigDecimal avg(Getter<T, ? extends Number> field) { return number("AVG", field); }
     private BigDecimal number(String op, Getter<T, ?> field) {
+        if (!groupKeys.isEmpty()) throw new IllegalStateException("Aggregate with distinctOn is ambiguous");
         Sql.Bind b = new Sql.Bind();
         String expr = op + "(" + (distinct ? "DISTINCT " : "") + model.column(field).name() + ")";
         return mapper.lessNumber(b.finish("SELECT " + expr + " FROM " + model.table + filter(b, false)));
@@ -114,6 +154,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final <V> V max(Getter<T, V> field) { return extreme("MAX", field); }
     public final <V> V min(Getter<T, V> field) { return extreme("MIN", field); }
     private <V> V extreme(String op, Getter<T, V> field) {
+        if (!groupKeys.isEmpty()) throw new IllegalStateException("Aggregate with distinctOn is ambiguous");
         Sql.Bind b = new Sql.Bind();
         Model.Col c = model.column(field);
         String expr = op + "(" + c.name() + ") AS " + c.field().getName();
@@ -122,6 +163,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     }
 
     private long pageOffset(int number, int size) {
+        if (!waitPolicy.isEmpty()) throw new IllegalStateException("Use limit().list() with a lock wait policy");
         if (limit != null || offset != 0) throw new IllegalStateException("Do not mix pagination modes");
         if (number < 1 || size < 1) throw new IllegalArgumentException("Page and size must be positive");
         return (number - 1L) * size;
@@ -129,11 +171,11 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final Page<T> page(int number, int size) {
         long start = pageOffset(number, size);
         long total = count();
-        return new Page<>(number, size, total, start >= total ? List.of() : entities(mapper.lessRows(build(size, start, null))));
+        return new Page<>(number, size, total, start >= total ? List.of() : entities(read(build(size, start, null))));
     }
     public final Slice<T> slice(int number, int size) {
         long start = pageOffset(number, size);
-        var rows = entities(mapper.lessRows(build(Math.addExact(size, 1), start, null)));
+        var rows = entities(read(build(Math.addExact(size, 1), start, null)));
         return new Slice<>(number, size, rows.size() > size, rows.subList(0, Math.min(size, rows.size())));
     }
 
@@ -141,10 +183,10 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final <K> CursorPage<T, K> cursor(K after, int size) {
         pageOffset(1, size);
         model.id.check(after);
-        if (distinct || (!projection.isEmpty() && !projection.contains(model.id))
+        if (distinct || !groupKeys.isEmpty() || (!projection.isEmpty() && !projection.contains(model.id))
                 || (!order.isEmpty() && (order.size() != 1 || !" ASC".equals(order.get(model.id)))))
             throw new IllegalArgumentException("Cursor requires the selected ascending primary key");
-        var rows = mapper.lessRows(build(Math.addExact(size, 1), 0, after));
+        var rows = read(build(Math.addExact(size, 1), 0, after));
         boolean more = rows.size() > size;
         @SuppressWarnings("unchecked") K next = more ? (K) model.id.read(rows.get(size - 1)) : null;
         return new CursorPage<>(rows.subList(0, Math.min(rows.size(), size)), next, more);

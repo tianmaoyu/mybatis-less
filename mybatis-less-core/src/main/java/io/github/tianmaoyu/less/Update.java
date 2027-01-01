@@ -2,9 +2,10 @@ package io.github.tianmaoyu.less;
 
 import java.util.*;
 
-public final class Update<T, ID> extends Where<T, Update<T, ID>> {
+public final class Update<T, ID> extends Write<T, Update<T, ID>> {
     private record Assignment(String op, Object value) {}
     private final LessMapper<T, ID> mapper;
+    private boolean ifChanged;
     private final Map<Model.Col, Assignment> changes = new LinkedHashMap<>();
 
     private final Map<Model.Col, List<ColumnDialect.Change>> edits = new LinkedHashMap<>();
@@ -59,29 +60,35 @@ public final class Update<T, ID> extends Where<T, Update<T, ID>> {
 
     public Update<T, ID> byId(ID id) { return key(id); }
 
-    public int execute() { return mapper.lessUpdate(build()); }
-    public SqlPreview preview() { return SqlPreview.of(build()); }
+    /** Compare business expressions only, before audit fields are added. */
+    public Update<T, ID> ifChanged() { ifChanged = true; return this; }
 
-    private Sql build() {
+    public int execute() { return mapper.lessUpdate(build()); }
+
+    @Override Sql build() {
         if (changes.isEmpty() && edits.isEmpty()) throw new IllegalStateException("Missing SET");
         var fill = mapper.fillRules().snapshot(model);
         Sql.Bind b = new Sql.Bind();
         StringJoiner set = new StringJoiner(", ");
+        StringJoiner differences = new StringJoiner(" OR ", " AND (", ")");
         changes.forEach((col, a) -> {
             fill.checkEditable(col);
             String expr = a.op.isEmpty() ? "" : col.name() + a.op;
             String rhs = a.value instanceof Model.Col source ? source.name()
                     : a.value == null ? "NULL" : dialect.parameter(b.column(col), a.value);
             set.add(col.name() + " = " + expr + rhs);
+            if (ifChanged) differences.add(statements.changed(col.name(), expr + rhs));
         });
         StringBuilder guards = new StringBuilder();
         edits.forEach((col, values) -> {
             fill.checkEditable(col);
             var patch = dialect.patch(b.column(col), List.copyOf(values));
             set.add(col.name() + " = " + patch.expression());
+            if (ifChanged) differences.add(statements.changed(col.name(), patch.expression()));
             for (String guard : patch.guards()) guards.append(" AND (").append(guard).append(")");
         });
         String where = filter(b, true);
+        if (ifChanged) guards.append(differences);
         fill.updateValues().forEach((c, v) -> set.add(c.name() + " = " + b.add(v)));
         return b.finish("UPDATE " + model.table + " SET " + set + where + guards);
     }

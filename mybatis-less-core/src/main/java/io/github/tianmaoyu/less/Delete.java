@@ -2,7 +2,7 @@ package io.github.tianmaoyu.less;
 
 public final class Delete<T> extends Where<T, Delete<T>> {
     private final LessMapper<T, ?> mapper;
-    Delete(LessMapper<T, ?> mapper) { super(Model.of(mapper)); this.mapper = mapper; }
+    Delete(LessMapper<T, ?> mapper) { super(mapper); this.mapper = mapper; }
 
     public int execute() { return mapper.lessDelete(build()); }
     public SqlPreview preview() { return SqlPreview.of(build()); }

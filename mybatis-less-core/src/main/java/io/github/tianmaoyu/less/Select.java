@@ -13,7 +13,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     private Integer limit;
     private long offset;
 
-    Select(LessMapper<T, ?> mapper) { super(Model.of(mapper)); this.mapper = mapper; }
+    Select(LessMapper<T, ?> mapper) { super(mapper); this.mapper = mapper; }
 
     public final S optional(Consumer<Group<T>> group) { return optionalGroup(group); }
     public final S distinct() { distinct = true; return self(); }

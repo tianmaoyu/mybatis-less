@@ -7,12 +7,14 @@ import java.util.stream.Collectors;
 public class Insert<T> {
     final LessMapper<T, ?> mapper;
     final Model model;
+    private final ColumnDialect dialect;
     private final Set<Model.Col> selected = new LinkedHashSet<>();
     private List<T> rows;
 
     protected Insert(LessMapper<T, ?> mapper, Getter<T, ?>[] fields) {
         this.mapper = mapper;
         model = Model.of(mapper);
+        dialect = mapper.columnDialect();
         for (var field : fields) {
             var c = model.column(field);
             if (c.readOnly() || (model.generated && c == model.id) || !selected.add(c))
@@ -44,7 +46,7 @@ public class Insert<T> {
         }
         public Map<String, String> updateBindings() {
             Map<String, String> result = new LinkedHashMap<>();
-            fill.updateValues().forEach((col, value) -> result.put(col.name(), bind.add(value)));
+            fill.updateValues().forEach((col, value) -> result.put(col.name(), dialect.parameter(bind.column(col), value)));
             return result;
         }
         public String projection() { return model.projection; }
@@ -73,7 +75,7 @@ public class Insert<T> {
                 StringJoiner tuple = new StringJoiner(", ", "(", ")");
                 for (Model.Col col : cols) {
                     Object value = fill.insertValue(col, row);
-                    tuple.add(value == null && col.defaultIfNull() ? "DEFAULT" : b.add(value));
+                    tuple.add(value == null && col.defaultIfNull() ? "DEFAULT" : dialect.parameter(b.column(col), value));
                 }
                 values.add(tuple.toString());
             }

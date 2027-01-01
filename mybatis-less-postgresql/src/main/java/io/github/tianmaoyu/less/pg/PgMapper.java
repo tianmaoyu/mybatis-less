@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.*;
 
 /** Opt-in PostgreSQL statements. Existing LessMapper methods remain available. */
 public interface PgMapper<T, ID> extends LessMapper<T, ID> {
+    @Override default PgJson columnDialect() { return PgJson.DEFAULT; }
+
     @Override
     @SuppressWarnings("unchecked")
     default PgInsert<T> insertInto(Getter<T, ?>... fields) { return new PgInsert<>(this, fields); }

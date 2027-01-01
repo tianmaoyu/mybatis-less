@@ -25,6 +25,9 @@ public final class Sql {
             copy.args.addAll(args);
             return copy;
         }
+        ColumnDialect.Column column(Model.Col c) {
+            return new ColumnDialect.Column(c.field(), c.name(), this::add);
+        }
         String add(Object value) {
             if (args.size() >= MAX) throw new IllegalArgumentException("Too many parameters");
             String path = "#{s.args[" + args.size() + "]}";

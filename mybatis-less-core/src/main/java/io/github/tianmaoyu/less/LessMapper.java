@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.*;
 
 /** Extend on a regular MyBatis mapper. The caller owns sessions and transactions. */
 public interface LessMapper<T, ID> {
+    default ColumnDialect columnDialect() { return ColumnDialect.STANDARD; }
     default FillRules fillRules() { return FillRules.NONE; }
     default int batchSize() { return 500; }
 

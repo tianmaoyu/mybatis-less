@@ -9,7 +9,9 @@ public abstract class Where<T, S extends Where<T, S>> {
     private Object key;
     private boolean optional;
     private final List<Function<Sql.Bind, String>> parts = new ArrayList<>();
-    Where(Model model) { this.model = model; }
+    final ColumnDialect dialect;
+    Where(LessMapper<T, ?> mapper) { this(Model.of(mapper), mapper.columnDialect()); }
+    private Where(Model model, ColumnDialect dialect) { this.model = model; this.dialect = dialect; }
 
     @SuppressWarnings("unchecked")
     final S self() { return (S) this; }
@@ -28,6 +30,17 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     public <V> Step<V> where(Getter<T, V> getter) { return new Step<>("AND", model.column(getter)); }
+
+    public final <V> Step<V> where(ColumnDialect.Path<T, V> path) { return and(path); }
+    public final <V> Step<V> and(ColumnDialect.Path<T, V> path) { return new Step<>("AND", model.column(path.root()), path); }
+    public final <V> Step<V> or(ColumnDialect.Path<T, V> path) { return new Step<>("OR", model.column(path.root()), path); }
+    public final S where(ColumnDialect.Predicate<T> test) { return and(test); }
+    public final S and(ColumnDialect.Predicate<T> test) { return condition("AND", test); }
+    public final S or(ColumnDialect.Predicate<T> test) { return condition("OR", test); }
+    private S condition(String connector, ColumnDialect.Predicate<T> test) {
+        var col = model.column(test.path().root());
+        return append(connector, b -> dialect.test(b.column(col), test));
+    }
 
     // Let javac choose the fixed-arity group overload for implicit lambdas.
     // An unbound entity getter cannot accept a Group, so method references use these overloads.
@@ -52,7 +65,7 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     private S group(String connector, Consumer<Group<T>> callback, boolean skipMissing) {
-        Group<T> child = new Group<>(model);
+        Group<T> child = new Group<>(model, dialect);
         Where<T, Group<T>> nested = child;
         nested.optional = skipMissing;
         callback.accept(child);
@@ -61,7 +74,7 @@ public abstract class Where<T, S extends Where<T, S>> {
     }
 
     public static final class Group<T> extends Where<T, Group<T>> {
-        private Group(Model model) { super(model); }
+        private Group(Model model, ColumnDialect dialect) { super(model, dialect); }
     }
 
     private static String render(List<Function<Sql.Bind, String>> terms, Sql.Bind b) {
@@ -87,15 +100,36 @@ public abstract class Where<T, S extends Where<T, S>> {
     public class Step<V> {
         private final String connector;
         private final Model.Col col;
-        Step(String connector, Model.Col col) { this.connector = connector; this.col = col; }
+        private final ColumnDialect.Path<T, V> path;
+        Step(String connector, Model.Col col) { this(connector, col, null); }
+        private Step(String connector, Model.Col col, ColumnDialect.Path<T, V> path) {
+            this.connector = connector;
+            this.col = col;
+            this.path = path;
+        }
+
+        private String left(Sql.Bind b) { return path == null ? col.name() : dialect.read(b.column(col), path); }
+        private void check(Object value) {
+            Objects.requireNonNull(value, "Use isNull() or isNotNull()");
+            if (path == null) col.check(value);
+        }
+        private String argument(Sql.Bind b, V value) {
+            return path == null ? dialect.parameter(b.column(col), value) : dialect.argument(b.column(col), path, value);
+        }
+        private String membership(Sql.Bind b, List<V> values) {
+            if (values.isEmpty()) return "1 = 0";
+            StringJoiner list = new StringJoiner(", ", left(b) + " IN (", ")");
+            for (V v : values) { check(v); list.add(argument(b, v)); }
+            return list.toString();
+        }
 
         private boolean missing(V value) {
             return optional && (value == null || value instanceof String text && text.isBlank());
         }
         private S compare(String op, V value) {
             if (missing(value)) return self();
-            col.check(Objects.requireNonNull(value, "Use isNull() or isNotNull()"));
-            return append(connector, b -> col.name() + op + b.add(value));
+            check(value);
+            return append(connector, b -> left(b) + op + argument(b, value));
         }
         public S eq(V value) { return compare(" = ", value); }
         public S ne(V value) { return compare(" <> ", value); }
@@ -104,8 +138,8 @@ public abstract class Where<T, S extends Where<T, S>> {
         public S lt(V value) { return compare(" < ", value); }
         public S le(V value) { return compare(" <= ", value); }
         public S eqIfPresent(V value) { return value == null ? self() : eq(value); }
-        public S isNull() { return append(connector, b -> col.name() + " IS NULL"); }
-        public S isNotNull() { return append(connector, b -> col.name() + " IS NOT NULL"); }
+        public S isNull() { return append(connector, b -> left(b) + " IS NULL"); }
+        public S isNotNull() { return append(connector, b -> left(b) + " IS NOT NULL"); }
         public S like(V pattern) {
             if (missing(pattern)) return self();
             if (!(pattern instanceof String)) throw new IllegalArgumentException("Expected string pattern");
@@ -113,20 +147,20 @@ public abstract class Where<T, S extends Where<T, S>> {
         }
         public S between(V from, V to) {
             if (missing(from) || missing(to)) return self();
-            col.check(Objects.requireNonNull(from));
-            col.check(Objects.requireNonNull(to));
-            return append(connector, b -> col.name() + " BETWEEN " + b.add(from) + " AND " + b.add(to));
+            check(from);
+            check(to);
+            return append(connector, b -> left(b) + " BETWEEN " + argument(b, from) + " AND " + argument(b, to));
         }
         public S in(Collection<? extends V> values) {
             if (optional && values == null) return self();
             List<V> copy = List.copyOf(values);
-            return append(connector, b -> b.in(col, copy));
+            return append(connector, b -> membership(b, copy));
         }
         public S notIn(Collection<? extends V> values) {
             if (optional && values == null) return self();
             List<V> copy = List.copyOf(values);
             if (copy.isEmpty()) throw new IllegalArgumentException("Empty NOT IN could match every row");
-            return append(connector, b -> "NOT (" + b.in(col, copy) + ")");
+            return append(connector, b -> "NOT (" + membership(b, copy) + ")");
         }
     }
 }

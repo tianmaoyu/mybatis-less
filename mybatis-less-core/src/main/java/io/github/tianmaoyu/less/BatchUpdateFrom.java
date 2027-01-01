@@ -17,7 +17,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     private final List<Change<R>> changes = new ArrayList<>();
 
     BatchUpdateFrom(LessMapper<T, ?> mapper, List<R> rows, Function<R, ?> id) {
-        super(Model.of(mapper));
+        super(mapper);
         this.mapper = mapper;
         this.rows = rows;
         if (id != null) {
@@ -223,7 +223,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         if (single) expr.append(" ").append(keys.keySet().iterator().next().name());
         for (Row row : chunk) {
             String test = single ? b.add(row.keys.get(0)) : match(row, b);
-            expr.append(" WHEN ").append(test).append(" THEN ").append(b.add(row.values[index]));
+            expr.append(" WHEN ").append(test).append(" THEN ").append(dialect.parameter(b.column(changes.get(index).col), row.values[index]));
         }
         return expr.append(" ELSE ").append(fallback).append(" END").toString();
     }

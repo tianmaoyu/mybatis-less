@@ -7,17 +7,32 @@ public final class Update<T, ID> extends Where<T, Update<T, ID>> {
     private final LessMapper<T, ID> mapper;
     private final Map<Model.Col, Assignment> changes = new LinkedHashMap<>();
 
-    Update(LessMapper<T, ID> mapper) { super(Model.of(mapper)); this.mapper = mapper; }
+    private final Map<Model.Col, List<ColumnDialect.Change>> edits = new LinkedHashMap<>();
+
+    Update(LessMapper<T, ID> mapper) { super(mapper); this.mapper = mapper; }
 
     private Update<T, ID> assign(Getter<T, ?> getter, String op, Object value) {
         Model.Col col = model.column(getter);
         if (!(value instanceof Model.Col)) col.check(value);
-        if (col == model.id || changes.putIfAbsent(col, new Assignment(op, value)) != null)
+        if (col == model.id || edits.containsKey(col) || changes.putIfAbsent(col, new Assignment(op, value)) != null)
             throw new IllegalArgumentException("Cannot assign key or duplicate column: " + col.name());
         return this;
     }
     public <V> Update<T, ID> set(Getter<T, V> getter, V value) {
         return assign(getter, "", Objects.requireNonNull(value, "Use setNull"));
+    }
+    public <V> Update<T, ID> set(ColumnDialect.Path<T, V> path, V value) {
+        return edit(path, Objects.requireNonNull(value, "Specify JSON null or deletion explicitly"));
+    }
+    public <V> Update<T, ID> set(ColumnDialect.Path<T, V> path, ColumnDialect.Edit<V> edit) {
+        return edit(path, Objects.requireNonNull(edit));
+    }
+    private Update<T, ID> edit(ColumnDialect.Path<T, ?> path, Object value) {
+        var col = model.column(path.root());
+        if (col == model.id || changes.containsKey(col))
+            throw new IllegalArgumentException("Cannot edit key or replace and edit the same column");
+        edits.computeIfAbsent(col, ignored -> new ArrayList<>()).add(new ColumnDialect.Change(path, value));
+        return this;
     }
     public Update<T, ID> setNull(Getter<T, ?> getter) { return assign(getter, "", null); }
     public <V extends Number> Update<T, ID> increment(Getter<T, V> getter, V delta) {
@@ -48,7 +63,7 @@ public final class Update<T, ID> extends Where<T, Update<T, ID>> {
     public SqlPreview preview() { return SqlPreview.of(build()); }
 
     private Sql build() {
-        if (changes.isEmpty()) throw new IllegalStateException("Missing SET");
+        if (changes.isEmpty() && edits.isEmpty()) throw new IllegalStateException("Missing SET");
         var fill = mapper.fillRules().snapshot(model);
         Sql.Bind b = new Sql.Bind();
         StringJoiner set = new StringJoiner(", ");
@@ -56,11 +71,18 @@ public final class Update<T, ID> extends Where<T, Update<T, ID>> {
             fill.checkEditable(col);
             String expr = a.op.isEmpty() ? "" : col.name() + a.op;
             String rhs = a.value instanceof Model.Col source ? source.name()
-                    : a.value == null ? "NULL" : b.add(a.value);
+                    : a.value == null ? "NULL" : dialect.parameter(b.column(col), a.value);
             set.add(col.name() + " = " + expr + rhs);
+        });
+        StringBuilder guards = new StringBuilder();
+        edits.forEach((col, values) -> {
+            fill.checkEditable(col);
+            var patch = dialect.patch(b.column(col), List.copyOf(values));
+            set.add(col.name() + " = " + patch.expression());
+            for (String guard : patch.guards()) guards.append(" AND (").append(guard).append(")");
         });
         String where = filter(b, true);
         fill.updateValues().forEach((c, v) -> set.add(c.name() + " = " + b.add(v)));
-        return b.finish("UPDATE " + model.table + " SET " + set + where);
+        return b.finish("UPDATE " + model.table + " SET " + set + where + guards);
     }
 }

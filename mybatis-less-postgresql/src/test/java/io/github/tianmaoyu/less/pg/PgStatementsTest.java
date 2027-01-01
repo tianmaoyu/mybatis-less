@@ -63,6 +63,114 @@ class PgStatementsTest {
         }
     }
 
+    private static Job job(long id, String code, int warehouse, Integer qty, Integer revision) {
+        Job row = new Job();
+        row.id = id;
+        row.code = code;
+        row.warehouse = warehouse;
+        row.qty = qty;
+        row.revision = revision;
+        return row;
+    }
+
+    @Test void upsertCombinesReplacementAdditionAndStoredRowFiltersAcrossChunks() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var rows = List.of(job(1, "A", 1, 3, 0), job(2, "B", 1, 2, 0),
+                    job(3, "C", 2, 2, 0), job(5, "D", 2, 20, 0));
+            var sql = m.insertInto().values(rows).onConflict(Job::getId)
+                    .doUpdate(Job::getCode).increment(Job::getQty)
+                    .where(Job::getWarehouse).eq(1).and(Job::getQty).lt(10)
+                    .and(Job::getCode).ne("O'Reilly").ifChanged();
+            var preview = sql.preview();
+            assertEquals(2, preview.size());
+            for (var p : preview) {
+                assertTrue(p.sql().contains("qty = _less_target.qty + EXCLUDED.qty"));
+                assertFalse(p.sql().contains("O'Reilly"));
+                assertEquals(List.of(1, 10, "O'Reilly"), p.parameters().subList(
+                        p.parameters().size() - 3, p.parameters().size()));
+            }
+            var saved = sql.returning();
+            assertEquals(Set.of(1L, 5L), new HashSet<>(saved.stream().map(j -> j.id).toList()));
+            var first = m.findById(1L).orElseThrow();
+            assertEquals("A", first.code);
+            assertEquals(11, first.qty.intValue());
+            assertEquals(51L, first.updateId.longValue());
+            assertNull(m.findById(2L).orElseThrow().updateTime);
+            assertNull(m.findById(3L).orElseThrow().updateId);
+            var inserted = m.findById(5L).orElseThrow();
+            assertEquals(20, inserted.qty.intValue());
+            assertNull(inserted.updateTime);
+            session.rollback();
+            assertEquals(8, m.findById(1L).orElseThrow().qty.intValue());
+        }
+    }
+
+    @Test void upsertOnlyChangesBusinessValuesBeforeAdvancingOptimisticVersion() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var rows = List.of(job(1, "Box", 1, 0, 0), job(2, "BOX-2", 1, 7, 1),
+                    job(3, "box", 2, 1, 0), job(4, null, 2, 0, 0));
+            var write = m.insertInto().values(rows).onConflict(Job::getId)
+                    .doUpdate(Job::getCode).increment(Job::getQty).version(Job::getRevision).ifChanged();
+            assertEquals(1, write.execute());
+            assertEquals(0, write.execute());
+            for (long id : List.of(1L, 2L, 4L)) {
+                var skipped = m.findById(id).orElseThrow();
+                assertNull(skipped.updateTime);
+                assertNull(skipped.updateId);
+                assertEquals(0, skipped.revision.intValue());
+            }
+            var saved = m.findById(3L).orElseThrow();
+            assertEquals(5, saved.qty.intValue());
+            assertEquals(1, saved.revision.intValue());
+            assertEquals(1, m.insertInto().values(job(4, "D", 2, 4, 0)).onConflict(Job::getId)
+                    .doUpdate(Job::getCode).where(Job::getCode).isNull().ifChanged().execute());
+        }
+    }
+
+    @Test void upsertTracksNewestSourceRevisionEvenWhenPayloadIsUnchanged() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var write = m.insertInto().onConflict(Job::getWarehouse, Job::getCode)
+                    .doUpdate(Job::getQty).ifNewer(Job::getRevision).ifChanged();
+            var saved = write.values(job(10, "Box", 1, 8, 3)).returning().get(0);
+            assertEquals(1L, saved.id.longValue());
+            assertEquals(3, saved.revision.intValue());
+            assertTrue(write.values(job(11, "Box", 1, 99, 2)).returning().isEmpty());
+            assertEquals(0, write.values(job(12, "Box", 1, 99, 3)).execute());
+            assertEquals(8, m.findById(1L).orElseThrow().qty.intValue());
+            assertEquals(1, write.values(job(13, "Box", 1, 10, 4)).execute());
+            assertEquals(10, m.findById(1L).orElseThrow().qty.intValue());
+        }
+    }
+
+    @Test void upsertValidatesAllChunksBeforeWriting() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var a = job(10, "Box", 1, 1, 0);
+            var b = job(11, "BOX-2", 1, 1, 0);
+            var write = m.insertInto().onConflict(Job::getWarehouse, Job::getCode)
+                    .doUpdate().increment(Job::getQty).version(Job::getRevision);
+            assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "Box", 1, 1, 0))).execute());
+            assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "C", 1, null, 0))).execute());
+            assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "C", 1, 1, null))).execute());
+            assertNull(m.findById(1L).orElseThrow().updateTime);
+            assertThrows(IllegalArgumentException.class, () -> write.ifNewer(Job::getRevision));
+            assertThrows(IllegalStateException.class, () -> m.insertInto().onConflict(Job::getId).doNothing().ifChanged());
+            assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(a).onConflict(Job::getId)
+                    .doUpdate(Job::getQty).increment(Job::getQty).preview());
+            assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(a).onConflict(Job::getWarehouse)
+                    .doUpdate().increment(Job::getWarehouse).preview());
+            assertThrows(IllegalArgumentException.class, () -> m.insertInto(Job::getId, Job::getQty).values(a)
+                    .onConflict(Job::getId).doUpdate(Job::getQty).version(Job::getRevision).preview());
+            var unfinished = m.insertInto().values(a).onConflict(Job::getId).doUpdate(Job::getQty);
+            unfinished.where(Job::getCode);
+            assertThrows(IllegalStateException.class, unfinished::execute);
+            assertEquals(2, write.values(List.of(a, b)).execute());
+        }
+    }
+
     @Test void returningAndChangeDetection() throws Exception {
         try (SqlSession session = fixture()) {
             Jobs m = session.getMapper(Jobs.class);

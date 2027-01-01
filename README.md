@@ -269,6 +269,57 @@ List<Material> saved = materialMapper.insertInto()
 
 也支持直接 `insertInto().values(row).returning()` 或 `onConflict(...).doNothing()`。需要行数时以 `execute()` 结束。更新冲突行时保留创建字段，应用更新填充策略。`returning()` 返回数据库实际写入的行，跳过的记录不在结果中，请按业务键关联。提交前先确保输入的冲突键不重复。
 
+### 批量 UPSERT 的覆盖、累加和条件
+
+例如库存表上有唯一约束 `UNIQUE (warehouse_id, code)`。传入的 `qty` 是本次入库数量。新行直接插入，已有行只允许在库且未冻结的记录累加，同时用本次的名称覆盖旧名称。
+
+```java
+var saved = stockMapper.insertInto().values(rows)
+    .onConflict(Stock::getWarehouseId, Stock::getCode)
+    .doUpdate(Stock::getName)
+    .increment(Stock::getQty)
+    .where(Stock::getStatus).eq("ACTIVE")
+    .and(Stock::getFrozen).eq(false)
+    .ifChanged()
+    .returning();
+```
+
+只累加时写 `doUpdate().increment(Stock::getQty)`。对应的冲突分支如下，省略审计列，目标表在 INSERT 时取别名 `_less_target`。
+
+```sql
+ON CONFLICT (warehouse_id, code) DO UPDATE
+SET name = EXCLUDED.name,
+    qty = _less_target.qty + EXCLUDED.qty
+WHERE _less_target.qty IS NOT NULL
+  AND _less_target.status = ?
+  AND _less_target.frozen = ?
+  AND (_less_target.name IS DISTINCT FROM EXCLUDED.name
+       OR _less_target.qty IS DISTINCT FROM _less_target.qty + EXCLUDED.qty)
+```
+
+- `where` 和 `and` 对库中原值做判断，支持 `eq/ne/gt/ge/lt/le/isNull/isNotNull`，只约束冲突更新。新增行不经过这些条件。
+- `increment` 接收非空数值，允许零和负值。库中该列为 NULL 时跳过整行更新。重放同一批增量可能重复计数，按业务需要做去重或版本检查。
+- `ifChanged()` 比较实际赋值结果，包含 NULL 的变化。名称相同且增量为零时，跳过更新、审计填充及乐观锁加一。
+- 单次 `doUpdate` 操作会在首块执行前检查非空冲突键组合是否重复。NULL、数据库默认值及特殊排序规则下的唯一性以数据库为准。分块操作需要整体回滚时请使用事务。
+
+#### 选择一种版本规则
+
+```java
+// 乐观锁。每行携带读取时的版本，匹配才更新且版本加一。
+long count = stockMapper.insertInto().values(rows)
+    .onConflict(Stock::getWarehouseId, Stock::getCode)
+    .doUpdate(Stock::getQty).version(Stock::getRevision)
+    .ifChanged().execute();
+
+// 接收外部系统的库存快照。只有更新的版本可以覆盖数量并写入来源版本。
+var applied = stockMapper.insertInto().values(snapshots)
+    .onConflict(Stock::getWarehouseId, Stock::getCode)
+    .doUpdate(Stock::getQty).ifNewer(Stock::getRevision)
+    .returning();
+```
+
+版本列必须参加 INSERT，传入非空 Integer 或 Long，不要重复放入 `doUpdate`。新行保留传入版本。冲突时，`version` 要求版本相等，`ifNewer` 要求传入版本严格大于库中版本，库中版本为 NULL 时两者都会跳过。对 `ifNewer` 来说，来源版本前进本身就算变化，即使加了 `ifChanged()` 也会写入新版本，防止稍后到达的旧快照覆盖数据。
+
 ### 修改和删除后直接取结果
 
 以下用法需要具体的 Mapper 继承 `PgMapper<T, ID>`。普通 `LessMapper` 仍使用通用 SQL，遇到这些专有操作会在发送 SQL 之前抛出 `UnsupportedOperationException`。

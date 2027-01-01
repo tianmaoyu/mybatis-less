@@ -30,6 +30,7 @@ public class Insert<T> {
         private final List<Model.Col> columns;
         private final FillRules.Snapshot fill;
         private final Sql.Bind bind;
+        private String alias = "";
         private InsertContext(List<Model.Col> columns, FillRules.Snapshot fill, Sql.Bind bind) {
             this.columns = columns;
             this.fill = fill;
@@ -43,6 +44,36 @@ public class Insert<T> {
                 fill.checkEditable(c);
             }
             return c.name();
+        }
+        /** Qualify references to the stored row, including fields omitted from INSERT. */
+        public void alias(String name) { alias = " AS " + Model.identifier(name); }
+        public String name(Getter<T, ?> field) { return model.column(field).name(); }
+        public String parameter(Getter<T, ?> field, Object value) {
+            var col = model.column(field);
+            col.check(value);
+            return dialect.parameter(bind.column(col), value);
+        }
+        public void requireValues(Getter<T, ?> field, java.util.function.Predicate<Object> valid) {
+            var col = model.column(field);
+            for (T row : rows) {
+                if (!valid.test(fill.insertValue(col, row)))
+                    throw new IllegalArgumentException("Invalid input for " + col.name());
+            }
+        }
+        /** Validate known key tuples across chunks. NULL and database defaults are database-defined. */
+        public void checkDistinct(List<Getter<T, ?>> fields) {
+            if (rows.size() < 2) return;
+            var keys = fields.stream().map(model::column).toList();
+            Set<List<Object>> seen = new HashSet<>();
+            outer: for (T row : rows) {
+                List<Object> tuple = new ArrayList<>(keys.size());
+                for (var col : keys) {
+                    Object value = fill.insertValue(col, row);
+                    if (value == null) continue outer;
+                    tuple.add(value instanceof java.math.BigDecimal d ? d.stripTrailingZeros() : value);
+                }
+                if (!seen.add(tuple)) throw new IllegalArgumentException("Duplicate conflict key in input");
+            }
         }
         public Map<String, String> updateBindings() {
             Map<String, String> result = new LinkedHashMap<>();
@@ -67,7 +98,8 @@ public class Insert<T> {
         String names = cols.stream().map(Model.Col::name).collect(Collectors.joining(", "));
         fill.prepareInsert(rows);
         Sql.Bind fixed = new Sql.Bind();
-        String tail = suffix(new InsertContext(cols, fill, fixed), returning);
+        var context = new InsertContext(cols, fill, fixed);
+        String tail = suffix(context, returning);
         return Batches.chunks(mapper, rows, cols.size(), fixed.size(), chunk -> {
             Sql.Bind b = fixed.copy();
             StringJoiner values = new StringJoiner(", ");
@@ -79,7 +111,7 @@ public class Insert<T> {
                 }
                 values.add(tuple.toString());
             }
-            return sink.applyAsInt(b.finish("INSERT INTO " + model.table + " (" + names + ") VALUES " + values + tail));
+            return sink.applyAsInt(b.finish("INSERT INTO " + model.table + context.alias + " (" + names + ") VALUES " + values + tail));
         });
     }
 

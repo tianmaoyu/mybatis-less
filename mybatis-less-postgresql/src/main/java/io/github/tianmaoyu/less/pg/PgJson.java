@@ -22,6 +22,9 @@ public final class PgJson implements ColumnDialect {
 
     public static <T, V> JsonPath<T, V> json(Getter<T, V> column) { return new JsonPath<>(column); }
 
+    public static <T, V> JsonPath<T, V> jsonb(Getter<T, V> column) { return json(column); }
+    @Override public <T, V> JsonPath<T, V> document(Getter<T, V> field) { return json(field); }
+
     /** Call during configuration, before opening sessions. Do not register broad types such as Map or Object. */
     public void register(Configuration configuration, Class<?>... entities) {
         for (Class<?> entity : entities) {
@@ -91,6 +94,15 @@ public final class PgJson implements ColumnDialect {
     private static void validate(JsonPath<?, ?> path, Object value) {
         if (!boxed(path).isInstance(value)) throw new IllegalArgumentException("Expected " + path.type);
     }
+    static String numericType(JsonPath<?, ?> path, Object amount) {
+        validate(path, amount);
+        Class<?> type = boxed(path);
+        if (type == Byte.class || type == Short.class || !Number.class.isAssignableFrom(type)
+                || !SCALARS.containsKey(type))
+            throw new IllegalArgumentException("Use Integer, Long, BigDecimal, BigInteger, Float or Double");
+        return SCALARS.get(type);
+    }
+
     @Override public String read(Column column, Path<?, ?> path) {
         var p = checked(column, path);
         var keys = keys(column, p);

@@ -18,6 +18,11 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
 
     Select(LessMapper<T, ?> mapper) { super(mapper); this.mapper = mapper; }
 
+    public final <D> S jsonb(Getter<T, D> field, Consumer<JsonDocument.Filter<T, D>> callback) {
+        var path = dialect.document(field);
+        return andGroup(group -> new JsonDocument.Filter<>(path, group).collect(callback));
+    }
+
     public final S optional(Consumer<Group<T>> group) { return optionalGroup(group); }
     public final S distinct() {
         if (!groupKeys.isEmpty()) throw new IllegalStateException("Do not mix distinct and distinctOn");

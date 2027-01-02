@@ -6,9 +6,9 @@ import java.lang.reflect.*;
 import java.util.*;
 
 /** Immutable getter path. SQL names are resolved later with the mapper's codec. */
-public sealed class JsonPath<T, V> implements ColumnDialect.Path<T, V> permits JsonPath.ArrayPath {
+public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPath.ArrayPath {
     @FunctionalInterface public interface ListGetter<A, E> extends Getter<A, List<E>> {}
-    enum Op { NULL, DELETE, APPEND, REMOVE, MERGE }
+    enum Op { NULL, DELETE, APPEND, REMOVE, MERGE, INCREMENT, DECREMENT }
     record Edit<V>(Op op, Object value) implements ColumnDialect.Edit<V> {}
     enum Check { EXISTS, MISSING, JSON_NULL, CONTAINS }
     record Test<T>(JsonPath<T, ?> path, Check op, Object value) implements ColumnDialect.Predicate<T> {}
@@ -70,6 +70,39 @@ public sealed class JsonPath<T, V> implements ColumnDialect.Path<T, V> permits J
     public ColumnDialect.Edit<V> jsonNull() { return new Edit<>(Op.NULL, null); }
     public ColumnDialect.Edit<V> delete() { return new Edit<>(Op.DELETE, null); }
     public ColumnDialect.Edit<V> merge(V object) { return new Edit<>(Op.MERGE, Objects.requireNonNull(object)); }
+
+    @Override public Operation<T> setNull(Getter<V, ?> field) {
+        var path = get(field);
+        return new Operation<>(path, path.jsonNull());
+    }
+    @Override public Operation<T> delete(Getter<V, ?> field) {
+        var path = get(field);
+        return new Operation<>(path, path.delete());
+    }
+    @Override public <R> Operation<T> merge(Getter<V, R> field, R object) {
+        var path = get(field);
+        return new Operation<>(path, path.merge(object));
+    }
+    private <E> ArrayPath<T, E> array(Getter<V, List<E>> field) {
+        return new ArrayPath<>(this, child(field));
+    }
+    @Override public <E> ColumnDialect.Predicate<T> contains(Getter<V, List<E>> field, E item) {
+        return array(field).contains(item);
+    }
+    @Override public <E> Operation<T> append(Getter<V, List<E>> field, E item) {
+        var path = array(field);
+        return new Operation<>(path, path.append(item));
+    }
+    @Override public <E> Operation<T> remove(Getter<V, List<E>> field, E item) {
+        var path = array(field);
+        return new Operation<>(path, path.remove(item));
+    }
+    @Override public <N extends Number> Operation<T> increment(Getter<V, N> field, N amount) {
+        return new Operation<>(get(field), new Edit<>(Op.INCREMENT, Objects.requireNonNull(amount)));
+    }
+    @Override public <N extends Number> Operation<T> decrement(Getter<V, N> field, N amount) {
+        return new Operation<>(get(field), new Edit<>(Op.DECREMENT, Objects.requireNonNull(amount)));
+    }
 
     public static final class ArrayPath<T, E> extends JsonPath<T, List<E>> {
         private final Class<?> element;

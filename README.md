@@ -424,6 +424,56 @@ PgJson.DEFAULT.register(configuration, Material.class);
 
 使用 JavaBean 时将以下 record 访问器换成常规 getter，例如 `MaterialAttrs::getColor`。路径不可变，可缓存到静态常量。属性名遵循 Jackson 的 `@JsonProperty` 和命名策略。路径和数据都通过参数传入。
 
+#### 两种局部修改写法
+
+`patch(...)` 接收带路径的操作，适合保存和复用。下面两个例子任选其一，执行效果相同。
+
+```java
+var doc = PgJson.jsonb(Material::getAttrs);
+var markPassed = doc.get(MaterialAttrs::quality).set(Quality::status, "PASS");
+
+mapper.update().patch(
+    doc.set(MaterialAttrs::color, "蓝色"),
+    markPassed,
+    doc.append(MaterialAttrs::tags, "新能源")
+).byId(100L).execute();
+```
+
+`jsonb(字段, 回调)` 适合连续修改同一列。用 `get(字段, 回调)` 进入子对象，结束后可继续操作上层对象。
+
+```java
+mapper.update()
+    .jsonb(Material::getAttrs, j -> j
+        .set(MaterialAttrs::color, "蓝色")
+        .get(MaterialAttrs::quality, q -> q.set(Quality::status, "PASS"))
+        .append(MaterialAttrs::tags, "新能源"))
+    .byId(100L).execute();
+```
+
+两种写法可以和原有的 `set(路径, 值)` 混用。每个 JSONB 列只生成一次赋值，全部修改和审计字段由一条 UPDATE 完成。空修改、重复路径、祖先与子路径同时修改、整列覆盖与局部修改混用都会报错。
+
+```java
+mapper.update()
+    .patch(markPassed)
+    .jsonb(Material::getAttrs, j -> j.increment(MaterialAttrs::weight, BigDecimal.ONE))
+    .byId(100L).ifChanged().execute();
+
+var materials = mapper.select()
+    .jsonb(Material::getAttrs, j -> j
+        .get(MaterialAttrs::weight).gt(BigDecimal.TEN)
+        .contains(MaterialAttrs::tags, "新能源")
+        .exists(MaterialAttrs::quality)
+        .get(MaterialAttrs::quality, q -> q.get(Quality::status).eq("PASS")))
+    .list();
+```
+
+- 修改支持 `set`、`setNull`、`delete`、`merge`、`append`、`remove`、`increment` 和 `decrement`。局部 `setNull` 写入 JSON null，`delete` 删除属性。整列 SQL NULL 仍使用 `update().setNull(Material::getAttrs)`。
+- 数值增减直接使用库中原值。支持 Integer、Long、BigDecimal、BigInteger、Float、Double 及对应基本类型。传入与属性类型一致的数值。路径不存在或原值不是 JSON 数字时整行跳过。
+- 查询回调内的条件以 AND 组合，支持比较、`between`、数组 `contains`、`exists`、`missing` 和 `isJsonNull`。需要 OR 时使用下方的路径写法与 `or` 或条件组。
+- `PgJson.jsonb(...)` 和原有的 `PgJson.json(...)` 返回相同类型的路径。使用 PostgreSQL 的 PgMapper，通用核心不依赖 Jackson。
+
+#### 原有路径写法
+
 ```java
 var attrs = json(Material::getAttrs);
 var color = attrs.get(MaterialAttrs::color);

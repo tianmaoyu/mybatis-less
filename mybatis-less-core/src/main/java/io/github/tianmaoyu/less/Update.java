@@ -1,6 +1,7 @@
 package io.github.tianmaoyu.less;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 public final class Update<T, ID> extends Write<T, Update<T, ID>> {
     private record Assignment(String op, Object value) {}
@@ -28,6 +29,19 @@ public final class Update<T, ID> extends Write<T, Update<T, ID>> {
     public <V> Update<T, ID> set(ColumnDialect.Path<T, V> path, ColumnDialect.Edit<V> edit) {
         return edit(path, Objects.requireNonNull(edit));
     }
+    @SafeVarargs
+    public final Update<T, ID> patch(JsonDocument.Operation<T>... operations) {
+        if (operations.length == 0) throw new IllegalArgumentException("Empty patch");
+        for (var op : operations) edit(op.path(), op.value());
+        return this;
+    }
+
+    public <D> Update<T, ID> jsonb(Getter<T, D> field, Consumer<JsonDocument.Editor<T, D>> callback) {
+        var editor = new JsonDocument.Editor<>(dialect.document(field));
+        for (var op : editor.collect(callback)) edit(op.path(), op.value());
+        return this;
+    }
+
     private Update<T, ID> edit(ColumnDialect.Path<T, ?> path, Object value) {
         var col = model.column(path.root());
         if (col == model.id || changes.containsKey(col))

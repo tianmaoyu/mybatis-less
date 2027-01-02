@@ -76,12 +76,16 @@ class PgJsonTest {
     private final JsonPath<Material, BigDecimal> weight = attrs.get(Attrs::getNetWeight);
     private final JsonPath.ArrayPath<Material, String> tags = attrs.get(Attrs::getTags);
 
-    @Test void previewAndGuardsWithoutDatabase() {
-        Materials m = (Materials) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Materials.class},
+    private Materials previewMapper() {
+        return (Materials) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Materials.class},
                 (proxy, method, args) -> {
                     if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
                     throw new AssertionError(method);
                 });
+    }
+
+    @Test void previewAndGuardsWithoutDatabase() {
+        Materials m = previewMapper();
         var q = m.select().where(color).eq("O'Reilly").and(weight).gt(BigDecimal.TEN);
         var sql = q.preview();
         assertEquals(sql, q.preview());
@@ -110,72 +114,172 @@ class PgJsonTest {
         assertFalse(cfg.getTypeHandlerRegistry().hasTypeHandler(List.class));
     }
 
-    @Test void typedJsonbRoundTrip() throws Exception {
+    private SqlSession fixture() throws Exception {
         String url = System.getenv("LESS_JDBC_URL");
         assumeTrue(url != null && url.startsWith("jdbc:postgresql:"));
         var cfg = new Configuration(new Environment("pg", new JdbcTransactionFactory(), new UnpooledDataSource()));
         JSON.register(cfg, Material.class);
         JSON.register(cfg, Material.class);
         cfg.addMapper(Materials.class);
-        try (Connection conn = DriverManager.getConnection(url, System.getenv("LESS_USER"), System.getenv("LESS_PASSWORD"));
-             Statement s = conn.createStatement()) {
+        Connection conn = DriverManager.getConnection(url, System.getenv("LESS_USER"), System.getenv("LESS_PASSWORD"));
+        try (Statement s = conn.createStatement()) {
             s.execute("CREATE TEMP TABLE less_doc (id bigint PRIMARY KEY, attrs jsonb, code text,"
                     + "update_id bigint, update_time timestamp)");
             conn.setAutoCommit(false);
-            try (SqlSession session = new SqlSessionFactoryBuilder().build(cfg).openSession(conn)) {
-                Materials m = session.getMapper(Materials.class);
-                var created = m.insertInto().values(new Material(1, sample("red", 100))).returning().get(0);
-                assertEquals("red", created.attrs.color);
-                assertEquals(2, m.insert(List.of(new Material(2, sample("blue", 9)), new Material(3, null))));
-                assertNull(m.findById(3L).orElseThrow().attrs);
-                assertEquals(1, m.select().where(weight).gt(BigDecimal.TEN).and(color).eq("red")
-                        .and(attrs.get(Attrs::isFragile)).eq(true).and(status).eq("WAIT").count());
-                var supplier = attrs.get(Attrs::getSuppliers).at(0).get(Supplier::name);
-                assertEquals(2, m.select().where(supplier).eq("ACME").and(tags.contains("A")).count());
-                assertEquals(2, m.select().where(Material::getCode).eq("A")
-                        .and(g -> g.where(color).eq("red").or(weight).between(BigDecimal.ONE, BigDecimal.TEN))
-                        .page(1, 1).total());
-                s.executeUpdate("UPDATE less_doc SET attrs = attrs || '{\"extra\":17}'::jsonb WHERE id=1");
-                assertEquals(1, m.update().set(status, "PASS").set(color, "O'Reilly").set(weight, BigDecimal.TEN)
-                        .set(supplier, "new").set(tags, tags.append("C")).byId(1L).execute());
-                var saved = m.findById(1L).orElseThrow();
-                assertEquals("O'Reilly", saved.attrs.color);
-                assertEquals(new Quality("PASS", 1), saved.attrs.quality);
-                assertEquals("new", saved.attrs.suppliers.get(0).name());
-                assertEquals(List.of("A", "B", "A", "C"), saved.attrs.tags);
-                assertEquals(88L, saved.updateId.longValue());
-                assertNotNull(saved.updateTime);
-                try (var rs = s.executeQuery("SELECT attrs ->> 'extra' FROM less_doc WHERE id=1")) {
-                    assertTrue(rs.next());
-                    assertEquals("17", rs.getString(1));
-                }
-                assertEquals(0, m.update().set(status, "PASS").byId(1L).ifChanged().execute());
-                assertEquals(saved.updateTime, m.findById(1L).orElseThrow().updateTime);
-                assertEquals(1, m.update().set(tags, tags.remove("A")).where(color).eq("O'Reilly").execute());
-                assertEquals(List.of("B", "C"), m.findById(1L).orElseThrow().attrs.tags);
-                assertEquals(0, m.update().set(status, "X").byId(3L).execute());
-                assertNull(m.findById(3L).orElseThrow().updateTime);
-                assertEquals(0, m.update().set(tags.at(12), "x").byId(1L).execute());
-                assertEquals(1, m.update().set(color, color.jsonNull()).byId(1L).execute());
-                assertEquals(1, m.select().where(color.isJsonNull()).and(color.exists()).count());
-                assertEquals(1, m.update().set(color, color.delete()).byId(1L).execute());
-                assertEquals(2, m.select().where(color.missing()).count());
-                assertEquals(1, m.update().set(Material::getAttrs, sample("white", 42)).byId(3L).execute());
-                assertEquals(2, m.update(List.of(new Material(1, sample("green", 4)), new Material(2, null)))
-                        .set(Material::getAttrs).execute());
-                assertNull(m.findById(2L).orElseThrow().attrs);
-                assertEquals("green", m.select(Material::getAttrs).where(Material::getId).eq(1L).value().orElseThrow().color);
-                assertEquals(1, m.update().setNull(Material::getAttrs).byId(1L).execute());
-                assertNull(m.findById(1L).orElseThrow().attrs);
-                assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).byId(3L).execute());
-                assertEquals("purple", m.findById(3L).orElseThrow().attrs.color);
-                assertEquals(2, m.update(List.of(new Material(1, sample("blue", 7)), new Material(3, null)))
-                        .set(Material::getAttrs).unnest().executeOrThrow());
-                assertEquals("blue", m.findById(1L).orElseThrow().attrs.color);
-                assertNull(m.findById(3L).orElseThrow().attrs);
-                session.rollback();
-                assertEquals(0, m.select().count());
+            return new SqlSessionFactoryBuilder().build(cfg).openSession(conn);
+        } catch (SQLException | RuntimeException e) {
+            conn.close();
+            throw e;
+        }
+    }
+
+    @Test void patchAndJsonbShareTheSamePlanAndSafetyChecks() {
+        Materials m = previewMapper();
+        var doc = PgJson.jsonb(Material::getAttrs);
+        var paint = doc.set(Attrs::getColor, "O'Reilly");
+        var patch = m.update().patch(paint, doc.get(Attrs::getQuality).set(Quality::status, "READY"),
+                doc.append(Attrs::getTags, "C")).byId(1L).preview();
+        var block = m.update().jsonb(Material::getAttrs, j -> j
+                .set(Attrs::getColor, "O'Reilly")
+                .get(Attrs::getQuality, q -> q.set(Quality::status, "READY"))
+                .append(Attrs::getTags, "C")).byId(1L).preview();
+        var legacy = m.update().set(color, "O'Reilly").set(status, "READY")
+                .set(tags, tags.append("C")).byId(1L).preview();
+        for (var plan : List.of(patch, block)) {
+            assertEquals(legacy.sql(), plan.sql());
+            assertEquals(legacy.parameters().stream().filter(v -> !(v instanceof LocalDateTime)).toList(),
+                    plan.parameters().stream().filter(v -> !(v instanceof LocalDateTime)).toList());
+            assertFalse(plan.sql().contains("O'Reilly"));
+            assertEquals(1, plan.sql().split("attrs = ", -1).length - 1);
+        }
+        assertThrows(IllegalArgumentException.class, () -> m.update().patch(paint)
+                .jsonb(Material::getAttrs, j -> j.delete(Attrs::getColor)).byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> m.update().patch(doc.delete(Attrs::getQuality))
+                .set(status, "READY").byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> m.update().setNull(Material::getAttrs).patch(paint));
+        assertThrows(IllegalArgumentException.class, () -> m.update().patch());
+        assertThrows(IllegalArgumentException.class, () -> m.update().jsonb(Material::getAttrs, j -> {}));
+        assertThrows(IllegalArgumentException.class, () -> m.select().jsonb(Material::getAttrs, j -> j.get(Attrs::getColor)));
+        assertThrows(IllegalArgumentException.class, () -> m.select().jsonb(Material::getAttrs, j -> {}));
+        assertThrows(IllegalStateException.class, () -> m.update().patch(paint).execute());
+        assertThrows(IllegalStateException.class, () -> m.update().jsonb(Material::getAttrs,
+                j -> j.set(Attrs::getColor, "red")).execute());
+    }
+
+    @Test void mixedJsonEditsAndQueryCallbackRoundTrip() throws Exception {
+        try (SqlSession session = fixture()) {
+            Materials m = session.getMapper(Materials.class);
+            assertEquals(2, m.insert(List.of(new Material(1, sample("red", 10)), new Material(2, sample("blue", 8)))));
+            var paint = attrs.set(Attrs::getColor, "O'Reilly");
+            var write = m.update().set(Material::getCode, "X").patch(paint, attrs.append(Attrs::getTags, "NEW"))
+                    .jsonb(Material::getAttrs, j -> j
+                            .increment(Attrs::getNetWeight, BigDecimal.ONE)
+                            .get(Attrs::getQuality, q -> q.set(Quality::status, "PASS").increment(Quality::level, 2)))
+                    .byId(1L).ifChanged();
+            assertEquals(1, write.preview().sql().split("attrs = ", -1).length - 1);
+            Material saved = write.returningOne().orElseThrow();
+            assertEquals("X", saved.code);
+            assertEquals("O'Reilly", saved.attrs.color);
+            assertEquals(new Quality("PASS", 3), saved.attrs.quality);
+            assertEquals(List.of("A", "B", "A", "NEW"), saved.attrs.tags);
+            assertEquals(BigDecimal.valueOf(11), saved.attrs.netWeight);
+            assertEquals(88L, saved.updateId.longValue());
+            assertEquals(1, m.select().where(Material::getCode).eq("X").jsonb(Material::getAttrs, j -> j
+                    .get(Attrs::getColor).eq("O'Reilly").get(Attrs::getNetWeight).gt(BigDecimal.TEN)
+                    .contains(Attrs::getTags, "NEW").exists(Attrs::getQuality)
+                    .get(Attrs::getQuality, q -> q.get(Quality::level).ge(3))).count());
+            assertEquals(0, m.update().patch(paint).byId(1L).ifChanged().execute());
+            assertEquals(1, m.update().patch(paint).byId(2L).execute());
+            assertEquals(1, m.update().patch(attrs.decrement(Attrs::getNetWeight, BigDecimal.ONE),
+                    attrs.remove(Attrs::getTags, "A")).jsonb(Material::getAttrs, j -> j.setNull(Attrs::getColor))
+                    .byId(1L).execute());
+            var after = m.findById(1L).orElseThrow();
+            assertEquals(List.of("B", "NEW"), after.attrs.tags);
+            assertEquals(BigDecimal.TEN, after.attrs.netWeight);
+            assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.isJsonNull(Attrs::getColor)).count());
+            assertEquals(1, m.update().patch(attrs.delete(Attrs::getColor)).byId(1L).execute());
+            assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.missing(Attrs::getColor)).count());
+            session.rollback();
+            assertEquals(0, m.select().count());
+        }
+    }
+
+    @Test void topLevelOrCannotBypassJsonOrChangeGuards() throws Exception {
+        try (SqlSession session = fixture()) {
+            Materials m = session.getMapper(Materials.class);
+            var incomplete = sample("red", 10);
+            incomplete.quality = null;
+            incomplete.netWeight = null;
+            assertEquals(2, m.insert(List.of(new Material(1, incomplete), new Material(2, sample("blue", 9)))));
+            assertEquals(1, m.update().set(Material::getCode, "B")
+                    .jsonb(Material::getAttrs, j -> j.get(Attrs::getQuality, q -> q.set(Quality::status, "PASS")))
+                    .where(Material::getId).eq(1L).or(Material::getId).eq(2L).execute());
+            assertEquals(1, m.update().patch(attrs.increment(Attrs::getNetWeight, BigDecimal.ONE))
+                    .where(Material::getId).eq(1L).or(Material::getId).eq(2L).ifChanged().execute());
+            assertEquals(0, m.update().set(Material::getCode, "A")
+                    .where(Material::getId).eq(1L).or(Material::getId).eq(3L).ifChanged().execute());
+            var untouched = m.findById(1L).orElseThrow();
+            assertEquals("A", untouched.code);
+            assertNull(untouched.updateTime);
+            assertNull(untouched.updateId);
+            assertEquals("B", m.findById(2L).orElseThrow().code);
+        }
+    }
+
+    @Test void typedJsonbRoundTrip() throws Exception {
+        try (SqlSession session = fixture(); Statement s = session.getConnection().createStatement()) {
+            Materials m = session.getMapper(Materials.class);
+            var created = m.insertInto().values(new Material(1, sample("red", 100))).returning().get(0);
+            assertEquals("red", created.attrs.color);
+            assertEquals(2, m.insert(List.of(new Material(2, sample("blue", 9)), new Material(3, null))));
+            assertNull(m.findById(3L).orElseThrow().attrs);
+            assertEquals(1, m.select().where(weight).gt(BigDecimal.TEN).and(color).eq("red")
+                    .and(attrs.get(Attrs::isFragile)).eq(true).and(status).eq("WAIT").count());
+            var supplier = attrs.get(Attrs::getSuppliers).at(0).get(Supplier::name);
+            assertEquals(2, m.select().where(supplier).eq("ACME").and(tags.contains("A")).count());
+            assertEquals(2, m.select().where(Material::getCode).eq("A")
+                    .and(g -> g.where(color).eq("red").or(weight).between(BigDecimal.ONE, BigDecimal.TEN))
+                    .page(1, 1).total());
+            s.executeUpdate("UPDATE less_doc SET attrs = attrs || '{\"extra\":17}'::jsonb WHERE id=1");
+            assertEquals(1, m.update().set(status, "PASS").set(color, "O'Reilly").set(weight, BigDecimal.TEN)
+                    .set(supplier, "new").set(tags, tags.append("C")).byId(1L).execute());
+            var saved = m.findById(1L).orElseThrow();
+            assertEquals("O'Reilly", saved.attrs.color);
+            assertEquals(new Quality("PASS", 1), saved.attrs.quality);
+            assertEquals("new", saved.attrs.suppliers.get(0).name());
+            assertEquals(List.of("A", "B", "A", "C"), saved.attrs.tags);
+            assertEquals(88L, saved.updateId.longValue());
+            assertNotNull(saved.updateTime);
+            try (var rs = s.executeQuery("SELECT attrs ->> 'extra' FROM less_doc WHERE id=1")) {
+                assertTrue(rs.next());
+                assertEquals("17", rs.getString(1));
             }
+            assertEquals(0, m.update().set(status, "PASS").byId(1L).ifChanged().execute());
+            assertEquals(saved.updateTime, m.findById(1L).orElseThrow().updateTime);
+            assertEquals(1, m.update().set(tags, tags.remove("A")).where(color).eq("O'Reilly").execute());
+            assertEquals(List.of("B", "C"), m.findById(1L).orElseThrow().attrs.tags);
+            assertEquals(0, m.update().set(status, "X").byId(3L).execute());
+            assertNull(m.findById(3L).orElseThrow().updateTime);
+            assertEquals(0, m.update().set(tags.at(12), "x").byId(1L).execute());
+            assertEquals(1, m.update().set(color, color.jsonNull()).byId(1L).execute());
+            assertEquals(1, m.select().where(color.isJsonNull()).and(color.exists()).count());
+            assertEquals(1, m.update().set(color, color.delete()).byId(1L).execute());
+            assertEquals(2, m.select().where(color.missing()).count());
+            assertEquals(1, m.update().set(Material::getAttrs, sample("white", 42)).byId(3L).execute());
+            assertEquals(2, m.update(List.of(new Material(1, sample("green", 4)), new Material(2, null)))
+                    .set(Material::getAttrs).execute());
+            assertNull(m.findById(2L).orElseThrow().attrs);
+            assertEquals("green", m.select(Material::getAttrs).where(Material::getId).eq(1L).value().orElseThrow().color);
+            assertEquals(1, m.update().setNull(Material::getAttrs).byId(1L).execute());
+            assertNull(m.findById(1L).orElseThrow().attrs);
+            assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).byId(3L).execute());
+            assertEquals("purple", m.findById(3L).orElseThrow().attrs.color);
+            assertEquals(2, m.update(List.of(new Material(1, sample("blue", 7)), new Material(3, null)))
+                    .set(Material::getAttrs).unnest().executeOrThrow());
+            assertEquals("blue", m.findById(1L).orElseThrow().attrs.color);
+            assertNull(m.findById(3L).orElseThrow().attrs);
+            session.rollback();
+            assertEquals(0, m.select().count());
         }
     }
 }

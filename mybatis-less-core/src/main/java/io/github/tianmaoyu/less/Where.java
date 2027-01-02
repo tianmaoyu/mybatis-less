@@ -103,6 +103,8 @@ public abstract class Where<T, S extends Where<T, S>> {
             return prefix + additionalFilter(b);
         }
         if (parts.isEmpty() && required) throw new IllegalStateException("Refusing write without WHERE");
+        // UPDATE may append mandatory JSON path guards or an ifChanged check after this clause.
+        if (required && hasOr) return " WHERE (" + render(parts, b) + ")";
         return parts.isEmpty() ? "" : " WHERE " + render(parts, b);
     }
 

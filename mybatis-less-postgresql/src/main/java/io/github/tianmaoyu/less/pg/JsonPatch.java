@@ -56,6 +56,16 @@ final class JsonPatch {
 
     private String replacement(JsonPath<?, ?> path, String current, JsonPath.Edit<?> edit) {
         if (edit.op() == JsonPath.Op.NULL) return "'null'::jsonb";
+        if (edit.op() == JsonPath.Op.INCREMENT || edit.op() == JsonPath.Op.DECREMENT) {
+            String type = numericType(path, edit.value());
+            String sign = edit.op() == JsonPath.Op.INCREMENT ? " + " : " - ";
+            String valid = "jsonb_typeof(" + current + ") = 'number'";
+            guards.add(valid);
+            // ifChanged also evaluates the expression in WHERE. Never cast non-numeric JSON.
+            String left = "CAST((" + current + " #>> '{}') AS " + type + ")";
+            String right = "CAST(" + column.parameter(edit.value()) + " AS " + type + ")";
+            return "(CASE WHEN " + valid + " THEN to_jsonb(" + left + sign + right + ") END)";
+        }
         if (edit.op() == JsonPath.Op.MERGE) {
             requireType(current, "object");
             String object = dialect.jsonValue(column, edit.value());
@@ -71,7 +81,8 @@ final class JsonPatch {
         guards.add("CASE WHEN jsonb_typeof(" + current + ") = 'array' THEN EXISTS "
                 + "(SELECT 1 FROM jsonb_array_elements(" + current + ") AS j(val) WHERE j.val = " + item + ") ELSE false END");
         return "(SELECT COALESCE(jsonb_agg(j.val ORDER BY j.pos), '[]'::jsonb) FROM jsonb_array_elements("
-                + current + ") WITH ORDINALITY AS j(val, pos) WHERE j.val <> " + item + ")";
+                + "CASE WHEN jsonb_typeof(" + current + ") = 'array' THEN " + current + " ELSE '[]'::jsonb END"
+                + ") WITH ORDINALITY AS j(val, pos) WHERE j.val <> " + item + ")";
     }
 
     Patch result() { return new Patch(expression, List.copyOf(guards)); }

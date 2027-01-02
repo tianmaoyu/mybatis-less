@@ -85,6 +85,9 @@ class MapperTest {
         var missing = m.update().set(Stock::getCode, "B").where(Stock::getId).eq(1L);
         missing.set(Stock::getAvailableQty);
         assertThrows(IllegalStateException.class, missing::execute);
+        var batch = m.updateFrom(List.of(1L)).on(Stock::getId, id -> id).increment(Stock::getRevision, 1);
+        batch.set(Stock::getAvailableQty);
+        assertThrows(IllegalStateException.class, batch::execute);
         var bindings = new Sql.Bind();
         String repeated = bindings.add(1);
         assertThrows(IllegalArgumentException.class, () -> bindings.finish(repeated.repeat(Sql.Bind.MAX + 1)));

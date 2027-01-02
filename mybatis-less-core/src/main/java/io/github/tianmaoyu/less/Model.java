@@ -2,7 +2,6 @@ package io.github.tianmaoyu.less;
 
 import java.beans.Introspector;
 import java.lang.invoke.MethodType;
-import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -106,39 +105,15 @@ final class Model {
         return value;
     }
 
-    // Lambda classes are scoped to the calling class loader. Never hold an application instance.
-    private final ClassValue<java.util.concurrent.atomic.AtomicReference<Col>> cache = new ClassValue<>() {
-        @Override protected java.util.concurrent.atomic.AtomicReference<Col> computeValue(Class<?> type) {
-            return new java.util.concurrent.atomic.AtomicReference<>();
-        }
-    };
     Col column(Getter<?, ?> getter) {
-        var slot = cache.get(getter.getClass());
-        Col cached = slot.get();
-        if (cached != null) return cached;
-        Col col = resolve(getter);
-        slot.set(col);
-        return col;
-    }
-
-    private Col resolve(Getter<?, ?> getter) {
-        try {
-            Method replace = getter.getClass().getDeclaredMethod("writeReplace");
-            replace.setAccessible(true);
-            SerializedLambda lambda = (SerializedLambda) replace.invoke(getter);
-            String name = lambda.getImplMethodName();
-            boolean bool = name.startsWith("is");
-            if (lambda.getCapturedArgCount() == 0 && (bool || name.startsWith("get"))) {
-                Col col = properties.get(Introspector.decapitalize(name.substring(bool ? 2 : 3)));
-                Method method = entity.getMethod(name);
-                if (col != null && !Modifier.isStatic(method.getModifiers())
-                        && method.getReturnType() == col.field().getType()
-                        && (!bool || method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class)
-                        && Class.forName(lambda.getImplClass().replace('/', '.'), false, entity.getClassLoader())
-                                .isAssignableFrom(entity)) return col;
-            }
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalArgumentException("Expected an entity getter reference", e);
+        Method method = Getter.method(getter);
+        String name = method.getName();
+        boolean bool = name.startsWith("is");
+        if ((bool || name.startsWith("get")) && method.getDeclaringClass().isAssignableFrom(entity)) {
+            Col col = properties.get(Introspector.decapitalize(name.substring(bool ? 2 : 3)));
+            if (col != null && method.getReturnType() == col.field().getType()
+                    && (!bool || method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class))
+                return col;
         }
         throw new IllegalArgumentException("Use Entity::getProperty for a mapped field");
     }

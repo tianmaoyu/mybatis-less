@@ -74,6 +74,9 @@ final class SqlStyleCases {
         check(m.findById(11L).orElseThrow().frozenQty == 12, "copy source value");
         check(m.update().setNull(Stock::getNote).where(Stock::getId).eq(11L).execute() == 1, "nullable projection");
         check(m.select(Stock::getNote).where(Stock::getId).eq(11L).values().get(0) == null, "null scalar");
+        check(m.select(Stock::getNote).where(Stock::getId).eq(11L).one().orElseThrow().note == null,
+                "null-only entity projection");
+        rejects(IllegalStateException.class, () -> m.select().limit(1).one());
         a.id = null;
         c.id = null;
         a.availableQty = 7;

@@ -1,7 +1,6 @@
 package io.github.tianmaoyu.less.pg;
 
 import io.github.tianmaoyu.less.*;
-import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.*;
 import java.util.*;
 
@@ -20,7 +19,7 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
     JsonPath(Getter<T, V> root) {
         this.root = root;
         this.parts = List.of();
-        this.type = getter(root).getReturnType();
+        this.type = Getter.method(root).getReturnType();
     }
 
     private JsonPath(JsonPath<T, ?> parent, Object part, Class<?> type) {
@@ -33,38 +32,8 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
 
     @Override public Getter<T, ?> root() { return root; }
 
-    private static final ClassValue<java.util.concurrent.atomic.AtomicReference<Method>> METHODS = new ClassValue<>() {
-        @Override protected java.util.concurrent.atomic.AtomicReference<Method> computeValue(Class<?> type) {
-            return new java.util.concurrent.atomic.AtomicReference<>();
-        }
-    };
-
-    private static Method getter(Getter<?, ?> ref) {
-        var slot = METHODS.get(ref.getClass());
-        Method cached = slot.get();
-        if (cached != null) return cached;
-        Method resolved = resolve(ref);
-        slot.set(resolved);
-        return resolved;
-    }
-
-    private static Method resolve(Getter<?, ?> ref) {
-        try {
-            Method replace = ref.getClass().getDeclaredMethod("writeReplace");
-            replace.setAccessible(true);
-            SerializedLambda lambda = (SerializedLambda) replace.invoke(ref);
-            if (lambda.getCapturedArgCount() != 0) throw new IllegalArgumentException("Use a getter reference");
-            Class<?> owner = Class.forName(lambda.getImplClass().replace('/', '.'), false, ref.getClass().getClassLoader());
-            Method m = owner.getMethod(lambda.getImplMethodName());
-            if (!Modifier.isStatic(m.getModifiers()) && m.getReturnType() != void.class) return m;
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalArgumentException("Use a public getter reference", e);
-        }
-        throw new IllegalArgumentException("Use a public getter reference");
-    }
-
     private Method child(Getter<V, ?> ref) {
-        Method m = getter(ref);
+        Method m = Getter.method(ref);
         if (!m.getDeclaringClass().isAssignableFrom(type)) throw new IllegalArgumentException("Mismatched getter " + m);
         return m;
     }
@@ -124,7 +93,7 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
         }
         @Override public ArrayPath<T, E> path() { return this; }
         String property(JsonCodec codec, Getter<?, ?> ref, Object value) {
-            Method method = getter(ref);
+            Method method = Getter.method(ref);
             if (!method.getDeclaringClass().isAssignableFrom(element))
                 throw new IllegalArgumentException("Getter does not belong to array element " + element);
             var type = java.lang.invoke.MethodType.methodType(method.getReturnType()).wrap().returnType();

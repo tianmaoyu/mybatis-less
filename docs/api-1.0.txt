@@ -142,6 +142,7 @@ less.FillRules.Builder#onInsert(String, Supplier<?>) -> Builder
 less.FillRules.Builder#onUpdate(String, Supplier<?>) -> Builder
 less.FillRules.Builder#onWrite(String, Supplier<?>) -> Builder
 less.Getter INTERFACE T,V
+less.Getter#method(Getter<?, ?>) -> Method static
 less.Id ANNOTATION_TYPE
 less.Id#generated() -> boolean
 less.Ignore ANNOTATION_TYPE

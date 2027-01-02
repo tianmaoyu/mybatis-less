@@ -4,6 +4,7 @@ import io.github.tianmaoyu.less.*;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.*;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.exceptions.PersistenceException;
 import org.apache.ibatis.mapping.Environment;
@@ -439,6 +440,52 @@ class PgStatementsTest {
             assertNull(m.findById(2L).orElseThrow().code);
             assertNull(m.findById(2L).orElseThrow().qty);
             assertNull(m.findById(3L).orElseThrow().updateId);
+        }
+    }
+
+    @Test void concurrentWorkersClaimEveryTaskOnce() throws Exception {
+        String schema = "less_" + UUID.randomUUID().toString().replace("-", "");
+        try (Connection admin = connect(); Statement ddl = admin.createStatement()) {
+            ddl.execute("CREATE SCHEMA " + schema);
+            var workers = Executors.newFixedThreadPool(4);
+            try {
+                ddl.execute("CREATE TABLE " + schema + "." + TABLE);
+                ddl.execute("INSERT INTO " + schema + ".less_job (id, qty) SELECT n, n % 5 FROM generate_series(1,1000) n");
+                var ready = new CyclicBarrier(4);
+                var results = new ArrayList<Future<List<Long>>>();
+                for (int i = 0; i < 4; i++) results.add(workers.submit(() -> {
+                    try (var worker = session(connect()); var setup = worker.getConnection().createStatement()) {
+                        setup.execute("SET search_path TO " + schema);
+                        setup.execute("SET statement_timeout = '5s'");
+                        var m = worker.getMapper(Jobs.class);
+                        var claim = m.update().increment(Job::getRevision, 1).where(Job::getRevision).eq(0)
+                                .orderBy(Job::getQty).desc().orderBy(Job::getId).asc().limit(13).skipLocked();
+                        var seen = new ArrayList<Long>();
+                        ready.await(10, TimeUnit.SECONDS);
+                        while (seen.size() <= 1000) {
+                            var ids = claim.returning(Job::getId);
+                            assertTrue(ids.size() <= 13);
+                            worker.commit();
+                            if (ids.isEmpty()) return seen;
+                            seen.addAll(ids);
+                        }
+                        throw new IllegalStateException("Repeated claims");
+                    }
+                }));
+                var ids = new HashSet<Long>();
+                for (var result : results)
+                    for (Long id : result.get(30, TimeUnit.SECONDS)) assertTrue(ids.add(id), "Duplicate claim " + id);
+                assertEquals(1000, ids.size());
+                try (var rs = ddl.executeQuery("SELECT count(*) FROM " + schema + ".less_job WHERE revision = 1")) {
+                    assertTrue(rs.next());
+                    assertEquals(1000, rs.getInt(1));
+                }
+            } finally {
+                workers.shutdownNow();
+                workers.awaitTermination(10, TimeUnit.SECONDS);
+                ddl.execute("DROP TABLE IF EXISTS " + schema + ".less_job");
+                ddl.execute("DROP SCHEMA " + schema);
+            }
         }
     }
 

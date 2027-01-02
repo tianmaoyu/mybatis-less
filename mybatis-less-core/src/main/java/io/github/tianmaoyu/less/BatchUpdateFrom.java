@@ -50,12 +50,24 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return this;
     }
 
-    public <N extends Number> Delta<N> set(Getter<T, N> target) { return new Delta<>(target); }
+    private Delta<?> pendingDelta;
+    public <N extends Number> Delta<N> set(Getter<T, N> target) {
+        if (pendingDelta != null) throw new IllegalStateException("Missing batch assignment");
+        var delta = new Delta<>(target);
+        pendingDelta = delta;
+        return delta;
+    }
     public final class Delta<N extends Number> {
         private final Getter<T, N> target;
         private Delta(Getter<T, N> target) { this.target = target; }
-        public BatchUpdateFrom<T, R> plus(Function<R, N> amount) { return increment(target, amount); }
-        public BatchUpdateFrom<T, R> minus(Function<R, N> amount) { return decrement(target, amount); }
+        private BatchUpdateFrom<T, R> apply(Op op, Function<R, N> amount) {
+            if (pendingDelta != this) throw new IllegalStateException("Assignment already completed");
+            var result = add(model.column(target), op, amount);
+            pendingDelta = null;
+            return result;
+        }
+        public BatchUpdateFrom<T, R> plus(Function<R, N> amount) { return apply(Op.ADD, amount); }
+        public BatchUpdateFrom<T, R> minus(Function<R, N> amount) { return apply(Op.SUBTRACT, amount); }
     }
 
     @Override public <V> RowStep<V> where(Getter<T, V> field) { return new RowStep<>(model.column(field)); }
@@ -198,6 +210,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
 
     private long run(boolean strict, java.util.function.ToIntFunction<Sql> sink) {
         checkComplete();
+        if (pendingDelta != null) throw new IllegalStateException("Missing batch assignment");
         if (rows.isEmpty()) return 0;
         if (keys.isEmpty()) throw new IllegalStateException("Missing ON for updateFrom");
         if (fixedIncrements.isEmpty() && changes.stream().allMatch(c -> c.op.isFilter())) throw new IllegalStateException("No columns to update");

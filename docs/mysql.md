@@ -10,7 +10,7 @@
 <dependency>
     <groupId>io.github.tianmaoyu</groupId>
     <artifactId>mybatis-less-mysql</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 

@@ -1,8 +1,10 @@
 # MyBatis-Less
 
-Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
+Java 17 · MyBatis 3.5.19 · 单表操作 · 1.0.0
 
-只给常用单表操作提供 Lambda 写法。项目原有的 XML、注解 SQL、连接池和事务继续由 MyBatis 与应用管理。运行时只直接依赖 MyBatis。没有通用 Service、字符串 SQL 入口、联表构造器、全局拦截器或额外的连接管理。
+[1.0 升级说明与新增 API](docs/upgrade-1.0.md) · [公开声明基线](docs/api-1.0.txt)
+
+只给常用单表操作提供 Lambda 写法。项目原有的 XML、注解 SQL、连接池和事务继续由 MyBatis 与应用管理。运行时只直接依赖 MyBatis。没有通用 Service、字符串 SQL 入口、联表构造器、强制加载的拦截器或额外的连接管理。
 
 [核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [MySQL 扩展](mybatis-less-mysql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
 
@@ -22,7 +24,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 0.1.0-SNAPSHOT
 <dependency>
     <groupId>io.github.tianmaoyu</groupId>
     <artifactId>mybatis-less-core</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
@@ -100,10 +102,10 @@ if (first.hasNext()) {
 ```
 
 - `optional` 只开放给查询，在组内跳过 null 和空白字符串，保留 0 和 false。仓库、货主等必填条件放在组外。`in` 传入空集合匹配零行，`notIn` 拒绝空集合。
-- `first()` 取第一条，`one()` 会检查是否存在多条。单列 `value()` 返回 Optional，无行和 SQL NULL 均为空。`values()` 返回字段列表并保留 NULL 位置。投影建议使用包装类型。
+- `first()` 取第一条，`one()` 会检查是否存在多条，不接受 `limit(1)`。单列 `value()` 返回 Optional，无行和 SQL NULL 均为空。`values()` 返回字段列表并保留 NULL 位置。投影建议使用包装类型。
 - `sum`、`avg` 返回 BigDecimal，`min`、`max` 返回对应字段类型。空集聚合结果可为 null。`count`、`exists` 和聚合针对整个筛选结果，不受排序或手动 limit/offset 影响。
 - `cursor` 仅支持按主键升序，首屏传 null，下一页传上一页的主键。游标查询必须选中主键，不能混用 distinct、limit、offset。需要手动 offset 时同时指定 limit。
-- 在同一事务内使用 `mapper.select().where(Stock::getId).eq(id).forUpdate().one()` 锁定记录。不要把 `forUpdate` 和 `distinct` 组合。
+- 在同一事务内使用 `mapper.select().where(Stock::getId).eq(id).forUpdate().one()` 锁定记录。锁定读禁止与 DISTINCT、分页、游标、非零 OFFSET、统计或聚合组合。锁一行可用主键等值条件加 `one()`，非唯一条件请用 `first()`。
 - `SqlPreview preview = mapper.select().where(Stock::getId).eq(id).preview()` 只构建 SQL。用 `preview.sql()` 查看问号占位符，`preview.parameters()` 按实际绑定顺序返回原值，避免把敏感参数写到日志。单条更新和删除同样可预览，插入和批量更新返回每个分块的预览列表。写入预览会调用填充函数，执行时会重新取值。
 
 ## 公共字段只配置一次
@@ -387,6 +389,17 @@ long affected = stockMapper.updateFrom(lines)
 
 ### 并发领取任务
 
+一次执行即可领取并修改状态，返回本次成功领取的任务。
+
+```java
+var claimed = taskMapper.update().set(Task::getStatus, "RUNNING")
+    .where(Task::getStatus).eq("WAIT")
+    .orderBy(Task::getPriority).desc().orderBy(Task::getId).asc()
+    .limit(10).skipLocked().returning();
+```
+
+如果还需要在应用中判断，以下写法可先锁定再处理。
+
 ```java
 var tasks = taskMapper.select().where(Task::getStatus).eq("WAIT")
         .orderBy(Task::getPriority).desc().orderBy(Task::getId).asc()
@@ -643,7 +656,7 @@ Long id = row.id;
 | updateBatchById | update(rows).set(...).execute() |
 | MetaObjectHandler | FillRules |
 
-保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessLockedRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
+保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessGroups`、`lessText`、`lessLockedRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
 
 ## 验证
 

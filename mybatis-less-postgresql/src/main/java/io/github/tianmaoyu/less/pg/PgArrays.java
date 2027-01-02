@@ -41,7 +41,7 @@ public final class PgArrays {
 
     PgArrays(Column column) {
         this.column = column;
-        name = column.name();
+        name = PgDialect.quote(column.name());
         component = component(column.field().getType());
         type = PgArrayTypeHandler.elementType(component);
     }

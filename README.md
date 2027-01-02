@@ -2,11 +2,11 @@
 
 Java 17 · MyBatis 3.5.19 · 单表操作 · 1.0.0
 
-[1.0 升级说明与新增 API](docs/upgrade-1.0.md) · [公开声明基线](docs/api-1.0.txt)
+[1.0 升级说明与新增 API](docs/upgrade-1.0.md) · [PostgreSQL 详细说明](docs/postgresql.md) · [MySQL 详细说明](docs/mysql.md) · [公开声明基线](docs/api-1.0.txt) · [Apache-2.0 License](LICENSE)
 
 只给常用单表操作提供 Lambda 写法。项目原有的 XML、注解 SQL、连接池和事务继续由 MyBatis 与应用管理。运行时只直接依赖 MyBatis。没有通用 Service、字符串 SQL 入口、联表构造器、强制加载的拦截器或额外的连接管理。
 
-[核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [MySQL 扩展](mybatis-less-mysql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java) · [早期设计评审与插件计划](docs/core-dialects.md)
+[核心模块](mybatis-less-core) · [PostgreSQL 扩展](mybatis-less-postgresql) · [MySQL 扩展](mybatis-less-mysql) · [SQL 风格用例](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/SqlStyleCases.java) · [库存示例与断言](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/StockCases.java) · [MyBatis 集成测试](mybatis-less-core/src/test/java/io/github/tianmaoyu/less/MapperTest.java)
 
 ## 安装
 
@@ -18,7 +18,7 @@ Java 17 · MyBatis 3.5.19 · 单表操作 · 1.0.0
 | `mybatis-less-postgresql` | PostgreSQL 专用的 JSONB、写入回传、冲突处理、行锁策略和批量更新，依赖核心模块 |
 | `mybatis-less-mysql` | MySQL 专用的反引号标识符、`ON DUPLICATE KEY UPDATE` 和自增主键回填，依赖核心模块 |
 
-引入核心模块的 Maven 坐标如下。
+引入核心模块的 Maven 坐标如下（`1.0.0` 尚未上传 Maven Central，Central 发布需维护者 GPG 与 Portal 凭据；当前请先克隆仓库执行 `mvn clean install` 安装到本地或私服）。
 
 ```xml
 <dependency>
@@ -54,7 +54,7 @@ public class Stock {
 }
 ```
 
-默认使用小写下划线列名。主键默认为 `id`，其他字段可用 `@Id` 指定。只支持一个主键。支持父类字段，跳过 static、transient、合成字段及 `@Ignore`。表、列和属性别名请避开数据库保留字。建议采用有无参构造器的 JavaBean，getter 可以由 Lombok 生成。
+默认使用小写下划线列名。主键默认为 `id`，其他字段可用 `@Id` 指定。只支持一个主键。支持父类字段，跳过 static、transient、合成字段及 `@Ignore`。表、schema 和列名支持简单标识符 `[A-Za-z_][A-Za-z0-9_]*`（拒绝引号、分号等拼接字符）：`PgMapper` 对保留字（如 `user`、`order`）和含大写的标识符自动按需加双引号（`schema.table` 分段引用），`MySqlMapper` 全部加反引号；只有不带引号的普通 `LessMapper` 才需要自己避开数据库保留字。建议采用有无参构造器的 JavaBean，getter 可以由 Lombok 生成。若使用 JPMS `module-info.java`（非 classpath），需 `opens 实体包 to mybatis.less.core, mybatis;`，详见 [docs/postgresql.md](docs/postgresql.md) 的 JPMS 说明章节。
 
 ```java
 public interface StockMapper extends LessMapper<Stock, Long> {
@@ -236,7 +236,7 @@ public long reserve(Long warehouseId, List<Detail> details) {
 - 固定增量在每块 SQL 中只绑定一次。增减量须为正整数或正 BigDecimal，且与实体字段类型一致。普通 `decrement` 不校验余额，`decrementIfEnough` 额外要求余额充足。算术目标列为 NULL 时跳过该行。小数应与数据库列的精度和小数位匹配。
 - 先校验整批 ID、来源值和列权限，再分块写入。ID 不能为空或重复，按 Java 相等性判断，请使用与库内唯一规则一致的规范化主键。提取方法应当无副作用。每次执行按输入规模暂存键和值，超大批次建议由应用按事务边界分段。
 - `set(Stock::getNote, DetailWithNote::note)` 可以从包含备注的明细中直接赋值，包括 null。目标列不可重复，不能修改主键、受保护的填充列或只读列。公共字段继续按整个调用取一次值。
-- 旧实体写法继续支持，还可以追加范围条件和版本校验。所有附加条件整体加括号并与主键列表、余额和逐行条件取 AND。仓库等必要条件用 `eq`，不要用会跳过空值的 `eqIfPresent`。混合 OR 条件请用 `andGroup` 明确范围。
+- 旧实体写法继续支持，还可以追加范围条件和版本校验。所有附加条件整体加括号并与主键列表、余额和逐行条件取 AND。仓库等必要条件用 `eq`，不要用会跳过空值的 `eqIfPresent`。混合 OR 条件请用 `and(g -> ...)`（或兼容别名 `andGroup`）明确分组范围。
 
 ```java
 mapper.updateBatchById(stocks)
@@ -286,6 +286,10 @@ List<Material> saved = materialMapper.insertInto()
 ```
 
 也支持直接 `insertInto().values(row).returning()` 或 `onConflict(...).doNothing()`。需要行数时以 `execute()` 结束。更新冲突行时保留创建字段，应用更新填充策略。`returning()` 返回数据库实际写入的行，跳过的记录不在结果中，请按业务键关联。提交前先确保输入的冲突键不重复。
+
+单行自增主键直接回填到入参实体用 `int count = mapper.insertWithGeneratedKey(row)`：要求 `@Id(generated = true)` 且 `row.id` 为 null，底层走 `INSERT ... RETURNING` 只回写主键值，支持自定义 `@Id` 属性名/列名（与 MySQL 同名接口语义对齐）。普通 `insert` / `insertBatch` 不回填实体主键。
+
+`in` 条件自动优化：元素类型受支持（非 `@Jsonb` 基础标量类型）且集合大小 **≥ 64** 时自动渲染为 `col = ANY(?)`，整个集合只绑定一个数组参数；小集合仍是 `IN (?, ...)`。所有 `in`/`findByIds` 均拒绝 null 元素并统一抛出消息为 `Null IN value` 的 NPE，空 `in` 为 `1 = 0`，空 `notIn` 报错。数组参数的 SQL 预览可用 `preview().displayParameters()`（把 Java 数组展开成 List）或 `preview().debugSql()`（生成仅供日志阅读的内联参数 SQL，勿交回 JDBC 执行）。完整说明见 [docs/postgresql.md](docs/postgresql.md)。
 
 ### 批量 UPSERT 的覆盖、累加和条件
 
@@ -406,7 +410,7 @@ var tasks = taskMapper.select().where(Task::getStatus).eq("WAIT")
         .limit(10).forUpdate().skipLocked().list();
 ```
 
-在同一个事务里领取并更新任务状态，再提交释放行锁。`skipLocked()` 跳过其他事务已锁定的行，`nowait()` 在行锁冲突时立即报错（SQLSTATE 55P03），发生错误后按事务边界回滚。两者只能在 `forUpdate()` 后选择一个，不能与 DISTINCT、分页、游标或非零 OFFSET 混用。锁定读绕过 MyBatis 缓存。
+在同一个事务里领取并更新任务状态，再提交释放行锁。`skipLocked()` 跳过其他事务已锁定的行，`nowait()` 在行锁冲突时立即报错（SQLSTATE 55P03），发生错误后按事务边界回滚。`skipLocked()`/`nowait()` 只能在 `forUpdate()` 或 `forNoKeyUpdate()` 后选择一个，不能与 DISTINCT、分页、游标或非零 OFFSET 混用。PG 专有 `forNoKeyUpdate()` 生成 `FOR NO KEY UPDATE`：阻塞并发 UPDATE/DELETE，但允许其他事务持 `FOR KEY SHARE`（适合外键引用未被修改的行），在 MySQL 上调用会立即抛 `UnsupportedOperationException`。锁定读均绕过 MyBatis 缓存。
 
 ### 忽略大小写和分组取首行
 
@@ -425,7 +429,7 @@ var page = receiptMapper.select()
 
 ### 用 Java 对象操作 JSONB
 
-使用 `PgMapper`，在实体字段上标注 `@Jsonb`。根对象使用独立的具体类型，例如 `MaterialAttrs`。默认编解码器使用 Jackson 2，应用需提供 `com.fasterxml.jackson.core:jackson-databind`。仅使用原有 PostgreSQL 操作时无需引入 Jackson。
+使用 `PgMapper`，在实体字段上标注 `@Jsonb`。根对象使用独立的具体类型，例如 `MaterialAttrs`。默认编解码器使用 Jackson 2（`PgJson.DEFAULT` 配 `JacksonCodec`），应用需提供 `com.fasterxml.jackson.core:jackson-databind`（POM 中为 optional）。仅使用原有 PostgreSQL 操作时无需引入 Jackson。
 
 ```java
 import io.github.tianmaoyu.less.pg.*;
@@ -537,7 +541,9 @@ mapper.select().where(supplier).eq("供应商A").list();
 - 只自动创建最后一级对象属性。缺失父对象、数组越界或删除不存在的属性时，该行跳过，审计列也不更新。多个局部修改共用一次 UPDATE，任一前置条件不满足就跳过整行。不可同时修改祖先和子路径、重复修改同一路径或混用整列替换与路径修改。
 - `at(0)` 指向首个元素。追加和移除要求已有数组，移除会删除所有相等元素并保留其余元素的顺序。数组声明使用 `List<具体元素类型>`。对象合并 `set(attrs, attrs.merge(object))` 是顶层合并，参与序列化的 null 也会覆盖旧值。
 - 数字和布尔查询按 Java 类型转换，库中已有数据应符合声明的结构和类型。建议先用 `var weight = ...` 保存路径，避免内联泛型推断放宽赋值类型。路径更新在生成 SQL 时还会校验值类型。
-- 默认编解码器读取时忽略未知属性。使用 Spring Boot 项目已有的 Jackson 2 ObjectMapper 时，创建 `PgJson pg = new PgJson(new JacksonCodec(objectMapper))`，用 `pg.register(configuration, Material.class)` 注册，并在公共 PgMapper 的 `columnDialect()` 返回同一个 pg 实例。也可实现 `JsonCodec`。配置按数据源隔离。
+- 默认编解码器读取时忽略未知属性。使用 Spring Boot 项目已有的 Jackson 2 ObjectMapper 时，创建 `PgJson pg = new PgJson(new JacksonCodec(objectMapper))`，用 `pg.register(configuration, Material.class)` 注册，并在公共 PgMapper 的 `columnDialect()` 返回同一个 pg 实例。**Spring Boot 4 / Jackson 3（`tools.jackson`）**请改用 `new Jackson3Codec(toolsObjectMapper)` 构造 `PgJson`（`Jackson3Codec` 同为可选类，仅在使用时加载）。也可实现 `JsonCodec`。配置按数据源隔离。
+- **GIN 友好的键存在与包含**：`exists()` 走 `(col #> ...) IS NOT NULL` 难用 GIN 索引；根路径可用 `doc.hasKey("key")` / `doc.hasKey(Doc::getField)`（原生 `?` 键存在，SQL 中按 pgjdbc 规则写 `??`）与 `doc.containsDocument(fragment)`（原生 `@>`，支持 `USING GIN (col)` 或 `jsonb_path_ops`），`jsonb(...)` Filter 内同样提供 `hasKey` / `containsDocument`。索引 DDL 模板与嵌套表达式索引说明见 [docs/postgresql.md](docs/postgresql.md) 的 GIN 章节。
+- **整数增量不四舍五入**：对 `Integer`/`Long`/`BigInteger` JSONB 路径做 `increment`/`decrement` 时，库内若是 `3.5` 这类非整数值，守卫会让整行跳过（返回 0，值保持 `3.5`），不会强转整数四舍五入；小数计算请用 `BigDecimal`/`Double` 路径。
 
 完整的 JavaBean、record、审计和事务示例见 [PgJsonTest](mybatis-less-postgresql/src/test/java/io/github/tianmaoyu/less/pg/PgJsonTest.java)。
 
@@ -632,12 +638,12 @@ int inserted = productMapper.insertWithGeneratedKey(row);
 Long id = row.id;
 ```
 
-- **反引号标识符**：`MySqlMapper` 下所有继承的单表查询、更新、删除、批量和聚合都会给表名、列名加反引号，能直接使用 `order`、`rank` 等小写 MySQL 保留字。`@Table(schema = "shop", value = "order")` 渲染为 `` `shop`.`order` ``（分段引用）。列名和表名仍需符合核心的小写下划线命名规则。未使用 `MySqlMapper` 的核心 SQL 保持无引号原样。
+- **反引号标识符**：`MySqlMapper` 下所有继承的单表查询、更新、删除、批量和聚合都会给表名、列名加反引号，能直接使用 `order`、`rank` 等 MySQL 保留字，也支持含大写字母的列名。`@Table(schema = "shop", value = "order")` 渲染为 `` `shop`.`order` ``（分段引用）。表名和列名需符合核心的简单标识符规则 `[A-Za-z_][A-Za-z0-9_]*`（不接受特殊字符）。未使用 `MySqlMapper` 的核心 SQL 保持无引号原样。
 - **冲突语义**：使用 MySQL 8.4 推荐的行别名 `AS less_new` 生成 `ON DUPLICATE KEY UPDATE`，不触发 `VALUES()` 函数的弃用告警。MySQL 在主键或**任意** UNIQUE 约束冲突时触发更新，不接受冲突目标键参数；传入主键或组合键请务必保证指向一致。待更新列必须已选入插入列，禁止修改主键、只读列和受保护的填充列，审计列按 `FillRules` 自动处理。
 - **影响行数与返回值**：`execute()` 返回驱动报告行数之和——默认 Connector/J 下新插入为 1、值变化更新为 2、完全未变化也是 1；`useAffectedRows=true` 时未变化为 0。`update_time` 等自动更新列会让冲突行总发生变化。不支持 `returning()`，也不提供基于 `INSERT IGNORE` 的 `doNothing`（避免掩盖数据截断等其他错误）。
 - **主键回填**：`insertWithGeneratedKey` 只支持单行，要求 `@Id(generated = true)` 且主键当前为 null；支持 Long/Integer/Short/Byte 主键与自定义主键属性名/列名。底层走 MyBatis `useGeneratedKeys`，只回写主键字段、不改其他字段。使用 SIMPLE 或 REUSE 执行器，事务与回滚由调用方管理。
 - **数据源防护**：MySQL 专用的内部插入语句在 `databaseId` 明确指向 PostgreSQL、Oracle、H2 等非 MySQL 厂商时会拒绝执行。通用 CRUD 方法仍按核心 SQL 在 MySQL 上正常运行。
-- **批量更新默认仍为 CASE**：派生表 `UPDATE JOIN` 方案的参数规模与本地实测对比见 [docs/mysql.md](docs/mysql.md#4-批量更新case-与派生表的取舍0-3-评估)。
+- **批量更新默认仍为 CASE**：派生表 `UPDATE JOIN` 方案的参数规模与本地实测对比见 [docs/mysql.md](docs/mysql.md#4-批量更新case-与派生表的取舍)。
 
 ## 旧 API 兼容
 
@@ -658,11 +664,27 @@ Long id = row.id;
 
 保留 `insert`、`deleteById`、`eq`、`ge`、`in` 等熟悉的名称。冲突处理按数据库语义显式选择。MyBatis-Plus 注解和 Wrapper 不直接兼容。预留内部映射方法名 `lessRows`、`lessGroups`、`lessText`、`lessLockedRows`、`lessCount`、`lessNumber`、`lessReturning`、`lessInsert`、`lessUpdate`、`lessDelete`，请勿在已有 XML 中重用。
 
+## 观测插件与发布
+
+`mybatis-less-core` 的可选拦截器 `io.github.tianmaoyu.less.plugin.SqlObserver` 只做 JDBC 耗时与行数统计，不捕获 SQL 文本或参数值。`Measurement` 除 `method/parameters/nanos/rows/success` 外还提供 `statementId()`（MyBatis MappedStatement ID，如 `com.example.StockMapper.lessRows`），便于慢 SQL 定位来源；旧 5 参构造器仍可用。sink 抛出的运行时异常会被隔离，不会打断业务语句。
+
+项目使用 Apache-2.0 许可证（根目录 `LICENSE`）。父 POM 已集中管理依赖版本、发布元数据以及 `release` profile（sources、javadoc、GPG 签名与 Maven Central Portal `central-publishing-maven-plugin`）。发布前需在 `~/.m2/settings.xml` 配置 `central` server 凭据与 GPG key，再执行 `mvn -Prelease clean deploy`。
+
 ## 验证
 
 ```bash
-mvn -B test
+# 无 LESS_JDBC_URL 时仅执行不依赖数据库的测试
+mvn -B verify
+
+# 真库集成测试（PostgreSQL / MySQL 分别设置对应 JDBC URL）
+mvn -B -ntp -pl mybatis-less-core,mybatis-less-postgresql -am verify
+
+# 打包与发布产物校验（不触发 GPG/上传）
+mvn -B -ntp -Prelease -DskipTests package
+mvn -B -ntp javadoc:aggregate
 ```
+
+历史背景资料：[早期设计评审与插件计划](docs/core-dialects.md)（仅作设计演进参考，现行用法以本文与 `docs/` 使用说明为准）。
 
 未配置数据库时，运行 MyBatis 代理绑定和规则检查，跳过数据库用例。设置 `LESS_JDBC_URL`、`LESS_USER`、`LESS_PASSWORD` 后再次运行，可在测试库创建会话临时表，验证 XML、分页、公共字段、分块和回滚。使用独立测试库，数据库账号须具备创建临时表权限。PostgreSQL 双会话行锁测试还需要建 schema 权限，测试会创建随机命名的 schema 和一张表，结束时清理。
 

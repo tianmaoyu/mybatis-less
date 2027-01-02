@@ -13,6 +13,12 @@ public interface PgMapper<T, ID> extends LessMapper<T, ID> {
     @SuppressWarnings("unchecked")
     default PgInsert<T> insertInto(Getter<T, ?>... fields) { return new PgInsert<>(this, fields); }
 
+    /**
+     * Insert one row via INSERT ... RETURNING and write the database-generated key back into the
+     * entity's @Id property. Requires @Id(generated = true). Transaction ownership stays with the caller.
+     */
+    default int insertWithGeneratedKey(T row) { return new PgInsert<>(this).insertKey(row); }
+
     @SelectProvider(value = Sql.class, affectData = true)
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<T> lessReturning(@Param("s") Sql sql);

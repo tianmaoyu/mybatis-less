@@ -10,6 +10,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     final Set<Model.Col> projection = new LinkedHashSet<>();
     private final Map<Model.Col, String> order = new LinkedHashMap<>();
     private boolean distinct, lock;
+    private String lockClause = " FOR UPDATE";
     private final Set<Model.Col> groupKeys = new LinkedHashSet<>();
     private String groupPrefix = "";
     private String waitPolicy = "";
@@ -54,11 +55,24 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         groupKeys.addAll(keys);
         return self();
     }
-    public final S forUpdate() { lock = true; return self(); }
+    public final S forUpdate() {
+        if (lock && !" FOR UPDATE".equals(lockClause)) throw new IllegalStateException("Lock strength already chosen");
+        lock = true;
+        lockClause = " FOR UPDATE";
+        return self();
+    }
+    /** PostgreSQL FOR NO KEY UPDATE: blocks concurrent updates/deletes but not FOR KEY SHARE reads. */
+    public final S forNoKeyUpdate() {
+        if (lock && !" FOR NO KEY UPDATE".equals(lockClause)) throw new IllegalStateException("Lock strength already chosen");
+        String clause = statements.noKeyUpdate();
+        lock = true;
+        lockClause = clause;
+        return self();
+    }
     public final S skipLocked() { return waitPolicy(true); }
     public final S nowait() { return waitPolicy(false); }
     private S waitPolicy(boolean skip) {
-        if (!lock || !waitPolicy.isEmpty()) throw new IllegalStateException("Choose one policy after forUpdate()");
+        if (!lock || !waitPolicy.isEmpty()) throw new IllegalStateException("Choose one policy after forUpdate() or forNoKeyUpdate()");
         waitPolicy = statements.waitPolicy(skip);
         return self();
     }
@@ -138,7 +152,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         }
         if (skip > 0 && max == null) throw new IllegalArgumentException("Use offset with limit");
         if (max != null) sql += " LIMIT " + b.add(max) + " OFFSET " + b.add(skip);
-        return b.finish(sql + (lock ? " FOR UPDATE" + waitPolicy : ""));
+        return b.finish(sql + (lock ? lockClause + waitPolicy : ""));
     }
 
     public final SqlPreview preview() { return SqlPreview.of(build(limit, offset, null)); }

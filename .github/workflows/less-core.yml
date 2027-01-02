@@ -1,14 +1,16 @@
-name: MyBatis Less Core
+name: MyBatis Less CI
 on:
   push:
-    branches: [feat/less-core, main]
-    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
+    branches: [main]
+    paths: ['pom.xml', '*/pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
   pull_request:
-    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
+    paths: ['pom.xml', '*/pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  integration:
+  postgres:
+    name: PostgreSQL 17
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -20,6 +22,27 @@ jobs:
           POSTGRES_PASSWORD: local_test
         ports: ['5432:5432']
         options: --health-cmd "pg_isready -U less -d less_test" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      LESS_USER: less
+      LESS_PASSWORD: local_test
+      LESS_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/less_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify PostgreSQL modules
+        run: mvn -B -ntp -pl mybatis-less-core,mybatis-less-postgresql -am verify
+
+  mysql:
+    name: MySQL 8.4
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
       mysql:
         image: mysql:8.4
         env:
@@ -32,6 +55,7 @@ jobs:
     env:
       LESS_USER: less
       LESS_PASSWORD: local_test
+      LESS_JDBC_URL: jdbc:mysql://127.0.0.1:3306/less_test?sslMode=DISABLED&allowPublicKeyRetrieval=true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,12 +64,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: PostgreSQL
-        env:
-          LESS_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/less_test
-        run: mvn -B -ntp -pl mybatis-less-core,mybatis-less-postgresql -am test
-      - name: MySQL
-        if: success() || failure()
-        env:
-          LESS_JDBC_URL: jdbc:mysql://127.0.0.1:3306/less_test?sslMode=DISABLED&allowPublicKeyRetrieval=true
-        run: mvn -B -ntp -pl mybatis-less-core,mybatis-less-mysql -am test
+          cache: maven
+      - name: Verify MySQL modules
+        run: mvn -B -ntp -pl mybatis-less-core,mybatis-less-mysql -am verify
+
+  package:
+    name: Package and Javadoc
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Unit tests (database tests skip without LESS_JDBC_URL)
+        run: mvn -B -ntp verify
+      - name: Build jars with sources and javadocs (release profile)
+        run: mvn -B -ntp -Prelease -DskipTests package
+      - name: Aggregate javadoc
+        run: mvn -B -ntp javadoc:aggregate

@@ -133,6 +133,7 @@ class MySqlConcurrencyIntegrationTest {
                 () -> m.select().where(RankRow::getLabel).ilike("1%"));
         assertThrows(UnsupportedOperationException.class,
                 () -> m.select().distinctOn(RankRow::getRank));
+        assertThrows(UnsupportedOperationException.class, () -> m.select().forNoKeyUpdate());
         assertThrows(UnsupportedOperationException.class,
                 () -> m.update().set(RankRow::getRank, 1).where(RankRow::getId).eq(1L).returning());
         assertThrows(UnsupportedOperationException.class,

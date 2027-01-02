@@ -193,14 +193,20 @@ public abstract class Where<T, S extends Where<T, S>> {
             check(to);
             return addTerm(b -> left(b) + " BETWEEN " + argument(b, from) + " AND " + argument(b, to));
         }
+        private List<V> copyValues(Collection<? extends V> values) {
+            Objects.requireNonNull(values, "Missing IN values");
+            List<V> copy = new ArrayList<>(values.size());
+            for (V v : values) copy.add(Objects.requireNonNull(v, "Null IN value"));
+            return List.copyOf(copy);
+        }
         public S in(Collection<? extends V> values) {
             if (optional && values == null) return complete();
-            List<V> copy = List.copyOf(values);
+            List<V> copy = copyValues(values);
             return addTerm(b -> membership(b, copy));
         }
         public S notIn(Collection<? extends V> values) {
             if (optional && values == null) return complete();
-            List<V> copy = List.copyOf(values);
+            List<V> copy = copyValues(values);
             if (copy.isEmpty()) throw new IllegalArgumentException("Empty NOT IN could match every row");
             return addTerm(b -> "NOT (" + membership(b, copy) + ")");
         }

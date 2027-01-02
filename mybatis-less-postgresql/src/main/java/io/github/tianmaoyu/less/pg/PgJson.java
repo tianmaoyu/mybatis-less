@@ -12,7 +12,10 @@ public final class PgJson implements ColumnDialect {
     public static final PgJson DEFAULT = new PgJson();
     private final JsonCodec custom;
 
-    @Override public boolean unquotedProjection() { return true; }
+    /** Render per-column projections so reserved words and mixed-case aliases stay quoted. */
+    @Override public boolean unquotedProjection() { return false; }
+    @Override public String table(String name) { return PgDialect.tableName(name); }
+    @Override public String column(String name) { return PgDialect.quote(name); }
     private PgJson() { custom = null; }
     public PgJson(JsonCodec codec) { custom = Objects.requireNonNull(codec); }
     private static class Defaults {
@@ -91,7 +94,8 @@ public final class PgJson implements ColumnDialect {
         return path.toString();
     }
     static String jsonAt(Column column, List<String> keys) {
-        return keys.isEmpty() ? column.name() : "(" + column.name() + " #> " + pathSql(column, keys) + ")";
+        String col = PgDialect.quote(column.name());
+        return keys.isEmpty() ? col : "(" + col + " #> " + pathSql(column, keys) + ")";
     }
     private static Class<?> boxed(JsonPath<?, ?> path) {
         return java.lang.invoke.MethodType.methodType(path.type).wrap().returnType();
@@ -136,7 +140,7 @@ public final class PgJson implements ColumnDialect {
         var keys = keys(column, p);
         String cast = SCALARS.get(boxed(p));
         if (cast == null) return jsonAt(column, keys);
-        String text = "(" + column.name() + " #>> " + pathSql(column, keys) + ")";
+        String text = "(" + PgDialect.quote(column.name()) + " #>> " + pathSql(column, keys) + ")";
         return cast.equals("text") ? text : "CAST(" + text + " AS " + cast + ")";
     }
 
@@ -155,11 +159,24 @@ public final class PgJson implements ColumnDialect {
             return new PgArrays(column).test(test);
         if (predicate instanceof ArrayField.Test<?> array) return arraySql(column, array.path()).test(array);
         if (!(predicate instanceof JsonPath.Test<?> test)) throw new IllegalArgumentException("Unknown JSON condition");
-        String expr = jsonAt(column, keys(column, checked(column, test.path())));
+        var path = checked(column, test.path());
+        String expr = jsonAt(column, keys(column, path));
         return switch (test.op()) {
             case EXISTS -> expr + " IS NOT NULL";
             case MISSING -> expr + " IS NULL";
             case JSON_NULL -> expr + " = 'null'::jsonb";
+            case HAS_KEY -> {
+                String key;
+                if (test.value() instanceof Getter<?, ?> getter) {
+                    Method method = Getter.method(getter);
+                    if (!method.getDeclaringClass().isAssignableFrom(path.type))
+                        throw new IllegalArgumentException("Key getter " + method + " does not belong to " + path.type);
+                    key = codec().property(path.type, method);
+                } else key = test.value().toString();
+                // pgjdbc turns "??" into the literal jsonb ? operator and leaves the bind marker alone.
+                yield "(" + expr + " ?? CAST(" + column.parameter(key) + " AS text))";
+            }
+            case CONTAINS_DOC -> "(" + expr + " @> " + jsonValue(column, test.value()) + ")";
         };
     }
 

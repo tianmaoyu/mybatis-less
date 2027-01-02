@@ -47,7 +47,8 @@ public class Insert<T> {
         }
         /** Qualify references to the stored row, including fields omitted from INSERT. */
         public void alias(String name) { alias = " AS " + Model.identifier(name); }
-        public String name(Getter<T, ?> field) { return model.column(field).name(); }
+        /** Dialect-rendered column name, also valid in qualified expressions such as table.column. */
+        public String name(Getter<T, ?> field) { return dialect.column(model.column(field).name()); }
         public String parameter(Getter<T, ?> field, Object value) {
             var col = model.column(field);
             col.check(value);
@@ -92,6 +93,9 @@ public class Insert<T> {
     protected final void requireGeneratedKey() {
         if (!model.generated) throw new IllegalArgumentException("Require @Id(generated = true) on the primary key");
     }
+
+    /** Read the primary key from a database-returned entity (for INSERT ... RETURNING key writes). */
+    protected final Object readGeneratedKey(T returned) { return model.id.read(returned); }
 
     /** Copy a JDBC-generated key into the entity's @Id field, converting common integer key types. */
     protected final void writeGeneratedKey(T row, Object value) {

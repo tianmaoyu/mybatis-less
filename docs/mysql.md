@@ -1,4 +1,4 @@
-# MySQL 扩展说明与评估（里程碑 0.3）
+# MySQL 扩展说明与评估
 
 模块 `mybatis-less-mysql` 只依赖 `mybatis-less-core`，提供 `io.github.tianmaoyu.less.mysql.MySqlMapper`。业务按需选择：只用单表通用功能继续继承 `LessMapper`；需要反引号标识符、`ON DUPLICATE KEY UPDATE` 或自增主键回填时再继承 `MySqlMapper`。
 
@@ -22,7 +22,7 @@ public interface ProductMapper extends MySqlMapper<Product, Long> {}
 
 - `MySqlMapper` 默认的 `columnDialect()` 返回 `MySqlDialect.DEFAULT`，所有继承自 `LessMapper` 的查询、插入、更新、删除、聚合、分页和批量操作都会用反引号包裹表名和列名，结果别名同样加反引号，保留精确大小写属性映射。
 - `@Table(schema = "shop", value = "order")` 渲染为 `` `shop`.`order` ``，schema/database 和表名分段引用，绝不会拼成 `` `shop.order` ``。
-- 表名和列名仍遵循 core 的校验规则（`Model.identifier`：`[a-z_][a-z0-9_]*`，即小写普通段）。因此小写的 MySQL 保留字（如 `order`、`key`、`rank`）可以用，大小写混合或含特殊字符的表名列名仍不支持。未继承 `MySqlMapper` 的 core SQL 保持无引号形式，行为完全不变。
+- 表名和列名遵循 core 的简单标识符校验规则（`Model.identifier`：`[A-Za-z_][A-Za-z0-9_]*`）。因为始终用反引号包裹，MySQL 保留字（如 `order`、`key`、`rank`）和含大写字母的标识符都可以直接使用；含空格、点号或引号等特殊字符的表名列名仍不支持。未继承 `MySqlMapper` 的 core SQL 保持无引号形式，行为完全不变。
 
 ## 2. 冲突更新 `onDuplicateKeyUpdate`
 
@@ -84,7 +84,7 @@ Long generatedId = row.id;                        // 已回写到 @Id 字段
 - 首版只承诺**单行回填**，不提供批量回填接口，也不假设批量驱动返回顺序。使用 MyBatis **SIMPLE 或 REUSE** 执行器；BATCH 执行器会因负返回值被核心拒绝（`IllegalStateException`）。
 - 事务由调用方管理：插入后 `rollback()` 会回滚已插入的行（MySQL 的自增计数器本身不回滚，属于正常行为）。若因唯一约束等数据库错误失败，异常向外抛出，实体主键不被伪造赋值。
 
-## 4. 批量更新：CASE 与派生表的取舍（0.3 评估）
+## 4. 批量更新：CASE 与派生表的取舍
 
 设计评审要求「第一版先交付 CASE，只有同一数据集结果一致并经压测后才考虑专用策略」。`mybatis-less-mysql` 继承 core 的 CASE 批量更新（`update(rows)`、`updateFrom(dto)`），保持行为与默认行数语义一致。
 
@@ -105,7 +105,7 @@ Long generatedId = row.id;                        // 已回写到 @Id 字段
 3. **空值类型推断**：`UPDATE t JOIN (SELECT ? AS id, ? AS price, ... UNION ALL ...) d` 在首行参数为 `NULL`、后续行为 `BigDecimal`/字符串时，实测类型推断与写入结果正确（与 PG `VALUES` 全 NULL 需要显式 cast 的问题不同）。
 4. **行数语义一致**：两者底层都是普通 UPDATE，`useAffectedRows` 对未变化行的计数规则相同；若将来提供派生表策略，仍需遵守「同一数据集结果一致且经业务库压测」的前提，不宜未经验证直接替换默认值。
 
-因此 0.3 **默认继续使用 CASE**，上述数据作为后续可选派生表策略的基线。
+因此**默认继续使用 CASE**，上述数据作为后续可选派生表策略的基线。
 
 ## 5. 验证方式
 

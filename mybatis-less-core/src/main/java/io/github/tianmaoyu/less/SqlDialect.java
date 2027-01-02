@@ -11,6 +11,7 @@ public interface SqlDialect {
     default String ilike() { throw unsupported("ilike"); }
     default String distinctOn(List<String> keys) { throw unsupported("distinctOn"); }
     default String waitPolicy(boolean skip) { throw unsupported("lock wait policy"); }
+    default String noKeyUpdate() { throw unsupported("forNoKeyUpdate"); }
     default String changed(String column, String value) { throw unsupported("ifChanged"); }
     default String returning(String projection) { throw unsupported("returning"); }
     default <T> List<T> writeRows(LessMapper<T, ?> mapper, Sql sql) { throw unsupported("returning"); }

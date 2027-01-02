@@ -3,6 +3,7 @@ package io.github.tianmaoyu.less.pg;
 import io.github.tianmaoyu.less.ArrayField;
 import io.github.tianmaoyu.less.ColumnDialect.Column;
 import io.github.tianmaoyu.less.ColumnDialect.Patch;
+import java.math.BigInteger;
 import java.util.*;
 import static io.github.tianmaoyu.less.pg.PgJson.*;
 
@@ -17,7 +18,7 @@ final class JsonPatch {
     JsonPatch(Column column, PgJson dialect) {
         this.column = column;
         this.dialect = dialect;
-        expression = column.name();
+        expression = PgDialect.quote(column.name());
     }
 
     void apply(JsonPath<?, ?> path, List<String> keys, Object value) {
@@ -64,6 +65,11 @@ final class JsonPatch {
             String type = numericType(path, edit.value());
             String sign = edit.op() == JsonPath.Op.INCREMENT ? " + " : " - ";
             String valid = "jsonb_typeof(" + current + ") = 'number'";
+            Class<?> target = java.lang.invoke.MethodType.methodType(path.type).wrap().returnType();
+            // Integer targets must never round a stored fractional value like 3.5 via ::integer.
+            // Regex runs on text, so it never casts non-numeric JSON even if reordered in WHERE.
+            if (target == Integer.class || target == Long.class || target == BigInteger.class)
+                valid += " AND (" + current + " #>> '{}') ~ '^-?[0-9]+$'";
             guards.add(valid);
             // ifChanged also evaluates the expression in WHERE. Never cast non-numeric JSON.
             String left = "CAST((" + current + " #>> '{}') AS " + type + ")";

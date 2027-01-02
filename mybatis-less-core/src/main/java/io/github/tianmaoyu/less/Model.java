@@ -53,8 +53,8 @@ final class Model {
     }
 
     static String identifier(String value) {
-        if (!value.matches("[a-z_][a-z0-9_]*"))
-            throw new IllegalArgumentException("Expected simple lower-case SQL name: " + value);
+        if (value == null || !value.matches("[A-Za-z_][A-Za-z0-9_]*"))
+            throw new IllegalArgumentException("Expected simple SQL identifier: " + value);
         return value;
     }
 

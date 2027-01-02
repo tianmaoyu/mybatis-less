@@ -9,7 +9,7 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
     @FunctionalInterface public interface ListGetter<A, E> extends Getter<A, List<E>> {}
     enum Op { NULL, DELETE, MERGE, INCREMENT, DECREMENT }
     record Edit<V>(Op op, Object value) implements ColumnDialect.Edit<V> {}
-    enum Check { EXISTS, MISSING, JSON_NULL }
+    enum Check { EXISTS, MISSING, JSON_NULL, HAS_KEY, CONTAINS_DOC }
     record Test<T>(JsonPath<T, ?> path, Check op, Object value) implements ColumnDialect.Predicate<T> {}
 
     private final Getter<T, ?> root;
@@ -51,6 +51,18 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
     public ColumnDialect.Predicate<T> exists() { return new Test<>(this, Check.EXISTS, null); }
     public ColumnDialect.Predicate<T> missing() { return new Test<>(this, Check.MISSING, null); }
     public ColumnDialect.Predicate<T> isJsonNull() { return new Test<>(this, Check.JSON_NULL, null); }
+    /** Key presence via the native ? operator (GIN-indexable on a root object path). */
+    @Override public ColumnDialect.Predicate<T> hasKey(Getter<V, ?> field) {
+        return new Test<>(this, Check.HAS_KEY, Objects.requireNonNull(field, "Missing key getter"));
+    }
+    /** Key presence by an explicit JSON property name (GIN-indexable on a root object path). */
+    @Override public ColumnDialect.Predicate<T> hasKey(String key) {
+        return new Test<>(this, Check.HAS_KEY, Objects.requireNonNull(key, "Missing JSON key"));
+    }
+    /** JSONB @> containment of a fragment (uses a GIN index on the root document). */
+    @Override public ColumnDialect.Predicate<T> containsDocument(V fragment) {
+        return new Test<>(this, Check.CONTAINS_DOC, Objects.requireNonNull(fragment, "Missing JSON fragment"));
+    }
     public ColumnDialect.Edit<V> jsonNull() { return new Edit<>(Op.NULL, null); }
     public ColumnDialect.Edit<V> delete() { return new Edit<>(Op.DELETE, null); }
     public ColumnDialect.Edit<V> merge(V object) { return new Edit<>(Op.MERGE, Objects.requireNonNull(object)); }

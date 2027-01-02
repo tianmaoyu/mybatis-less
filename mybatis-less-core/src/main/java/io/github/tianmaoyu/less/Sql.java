@@ -52,11 +52,15 @@ public final class Sql {
             return in(dialect, col, values, SqlDialect.STANDARD);
         }
         String in(ColumnDialect dialect, Model.Col col, Collection<?> values, SqlDialect statements) {
+            Objects.requireNonNull(values, "Missing IN values");
             if (values.isEmpty()) return "1 = 0";
             var arrays = statements.membership(dialect, col.field(), values.size());
             if (arrays != null) {
-                List<?> copy = List.copyOf(values);
-                copy.forEach(col::check);
+                List<Object> copy = new ArrayList<>(values.size());
+                for (Object v : values) {
+                    col.check(Objects.requireNonNull(v, "Null IN value"));
+                    copy.add(v);
+                }
                 return arrays.membership(dialect.column(col.name()), arrays.array(arrayColumn(col, arrays),
                         copy.size(), copy::get));
             }

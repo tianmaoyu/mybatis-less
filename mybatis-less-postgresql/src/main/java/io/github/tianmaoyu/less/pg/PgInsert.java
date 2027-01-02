@@ -27,7 +27,7 @@ public final class PgInsert<T> extends Insert<T> {
     @Override protected SqlDialect.Unnest insertArrays() { return arrays; }
     private Condition<?> pending;
 
-    PgInsert(PgMapper<T, ?> mapper, Getter<T, ?>[] fields) {
+    PgInsert(PgMapper<T, ?> mapper, Getter<T, ?>... fields) {
         super(mapper, fields);
         this.mapper = mapper;
     }
@@ -196,6 +196,22 @@ public final class PgInsert<T> extends Insert<T> {
 
     private static void claim(Set<String> assigned, String name) {
         if (!assigned.add(name)) throw new IllegalArgumentException("Duplicate assignment or conflict key: " + name);
+    }
+
+    int insertKey(T row) {
+        requireGeneratedKey();
+        Objects.requireNonNull(row, "Missing row");
+        values(row);
+        List<T> inserted = new ArrayList<>();
+        run(true, sql -> {
+            List<T> chunk = mapper.lessReturning(sql);
+            inserted.addAll(chunk);
+            return chunk.size();
+        });
+        if (inserted.size() != 1)
+            throw new IllegalStateException("Expected one inserted row, got " + inserted.size());
+        writeGeneratedKey(row, readGeneratedKey(inserted.get(0)));
+        return 1;
     }
 
     public List<T> returning() {

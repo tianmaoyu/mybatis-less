@@ -169,6 +169,8 @@ class CrossDatabaseIntegrationTest {
                 assertEquals(1, inserted.rows());
                 assertEquals(2, inserted.parameters());
                 assertTrue(inserted.nanos() >= 0);
+                assertNotNull(inserted.statementId());
+                assertTrue(inserted.statementId().endsWith(".lessInsert"), inserted.statementId());
 
                 List<ObsItem> found = m.select().where(ObsItem::getId).ge(0L).list();
                 var queried = measured.get(measured.size() - 1);
@@ -176,6 +178,9 @@ class CrossDatabaseIntegrationTest {
                 assertTrue(queried.success());
                 assertEquals(found.size(), queried.rows());
                 assertEquals(1, queried.parameters());
+                assertNotNull(queried.statementId());
+                assertTrue(queried.statementId().endsWith(".lessRows"), queried.statementId());
+                assertNull(new SqlObserver.Measurement("query", 0, 1L, 1, true).statementId());
 
                 // A failing insert against a real constraint still notifies the sink and propagates the SQL error.
                 int countBeforeFailure = measured.size();
@@ -185,6 +190,8 @@ class CrossDatabaseIntegrationTest {
                 assertFalse(failed.success());
                 assertEquals(-1, failed.rows());
                 assertEquals("update", failed.method());
+                assertNotNull(failed.statementId());
+                assertTrue(failed.statementId().endsWith(".lessInsert"), failed.statementId());
 
                 // Rollback recovers the session and the observer still observes subsequent statements.
                 session.rollback();

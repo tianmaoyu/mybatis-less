@@ -9,6 +9,12 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
     ColumnDialect.Predicate<T> exists();
     ColumnDialect.Predicate<T> missing();
     ColumnDialect.Predicate<T> isJsonNull();
+    /** Test object key presence on this path (GIN-indexable at the root document). */
+    ColumnDialect.Predicate<T> hasKey(Getter<D, ?> field);
+    /** Key presence by an explicit JSON property name. */
+    ColumnDialect.Predicate<T> hasKey(String key);
+    /** JSONB @> containment on this document. */
+    ColumnDialect.Predicate<T> containsDocument(D fragment);
     <E> ArrayField.ObjectsPath<T, E> array(Getter<D, List<E>> field);
     default <E> ColumnDialect.Path<T, Integer> size(Getter<D, List<E>> field) { return array(field).size(); }
     default <E> ColumnDialect.Predicate<T> isEmpty(Getter<D, List<E>> field) { return array(field).isEmpty(); }
@@ -160,6 +166,9 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
         public Filter<T, D> exists(Getter<D, ?> field) { return test(path.get(field).exists()); }
         public Filter<T, D> missing(Getter<D, ?> field) { return test(path.get(field).missing()); }
         public Filter<T, D> isJsonNull(Getter<D, ?> field) { return test(path.get(field).isJsonNull()); }
+        public Filter<T, D> hasKey(Getter<D, ?> field) { return test(path.hasKey(field)); }
+        public Filter<T, D> hasKey(String key) { return test(path.hasKey(key)); }
+        public Filter<T, D> containsDocument(D fragment) { return test(path.containsDocument(fragment)); }
         public <E> Filter<T, D> contains(Getter<D, List<E>> field, E value) {
             return test(path.contains(field, value));
         }

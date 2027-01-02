@@ -16,10 +16,10 @@ public abstract sealed class Write<T, S extends Write<T, S>> extends Where<T, S>
         return statements.writeRows(target, build().suffix(clause));
     }
 
-    public final List<T> returning() { return returned(model.projection); }
+    public final List<T> returning() { return returned(model.projection(dialect)); }
 
     public final <V> List<V> returning(Getter<T, V> field) {
-        return returned(model.column(field).select()).stream()
+        return returned(model.column(field).select(dialect)).stream()
                 .map(row -> row == null ? null : field.apply(row)).toList();
     }
 

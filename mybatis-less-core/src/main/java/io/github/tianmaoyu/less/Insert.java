@@ -43,7 +43,7 @@ public class Insert<T> {
                 if (c == model.id) throw new IllegalArgumentException("Cannot modify a primary key");
                 fill.checkEditable(c);
             }
-            return c.name();
+            return dialect.column(c.name());
         }
         /** Qualify references to the stored row, including fields omitted from INSERT. */
         public void alias(String name) { alias = " AS " + Model.identifier(name); }
@@ -77,13 +77,46 @@ public class Insert<T> {
         }
         public Map<String, String> updateBindings() {
             Map<String, String> result = new LinkedHashMap<>();
-            fill.updateValues().forEach((col, value) -> result.put(col.name(), dialect.parameter(bind.column(col), value)));
+            fill.updateValues().forEach((col, value) ->
+                    result.put(dialect.column(col.name()), dialect.parameter(bind.column(col), value)));
             return result;
         }
-        public String projection() { return model.projection; }
+        public String projection() { return model.projection(dialect); }
     }
 
     protected String suffix(InsertContext context, boolean returning) { return ""; }
+
+    /** Verify that the entity primary key is database-generated before running a key-returning insert. */
+    protected final void requireGeneratedKey() {
+        if (!model.generated) throw new IllegalArgumentException("Require @Id(generated = true) on the primary key");
+    }
+
+    /** Copy a JDBC-generated key into the entity's @Id field, converting common integer key types. */
+    protected final void writeGeneratedKey(T row, Object value) {
+        requireGeneratedKey();
+        if (!(value instanceof Number number))
+            throw new IllegalStateException("Expected a numeric generated key, got: " + value);
+        long v;
+        if (number instanceof java.math.BigInteger big) v = big.longValueExact();
+        else if (number instanceof java.math.BigDecimal dec) v = dec.longValueExact();
+        else v = number.longValue();
+        Class<?> type = model.id.field().getType();
+        Object converted;
+        if (type == long.class || type == Long.class) converted = v;
+        else if (type == int.class || type == Integer.class) converted = Math.toIntExact(v);
+        else if (type == short.class || type == Short.class) {
+            if (v < Short.MIN_VALUE || v > Short.MAX_VALUE) throw new IllegalArgumentException("Generated key out of short range");
+            converted = (short) v;
+        } else if (type == byte.class || type == Byte.class) {
+            if (v < Byte.MIN_VALUE || v > Byte.MAX_VALUE) throw new IllegalArgumentException("Generated key out of byte range");
+            converted = (byte) v;
+        } else throw new IllegalArgumentException("Generated key must target an integer property: " + type.getName());
+        try {
+            model.id.field().set(row, converted);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     protected final long run(boolean returning, java.util.function.ToIntFunction<Sql> sink) {
         if (rows == null) throw new IllegalStateException("Missing VALUES");
@@ -95,7 +128,7 @@ public class Insert<T> {
                 .filter(c -> selected.isEmpty() || selected.contains(c) || fill.managed(c)).toList();
         if (cols.isEmpty() || (!model.generated && !cols.contains(model.id)))
             throw new IllegalArgumentException("Select insertable columns including the assigned primary key");
-        String names = cols.stream().map(Model.Col::name).collect(Collectors.joining(", "));
+        String names = cols.stream().map(c -> dialect.column(c.name())).collect(Collectors.joining(", "));
         fill.prepareInsert(rows);
         Sql.Bind fixed = new Sql.Bind();
         var context = new InsertContext(cols, fill, fixed);
@@ -111,7 +144,7 @@ public class Insert<T> {
                 }
                 values.add(tuple.toString());
             }
-            return sink.applyAsInt(b.finish("INSERT INTO " + model.table + context.alias + " (" + names + ") VALUES " + values + tail));
+            return sink.applyAsInt(b.finish("INSERT INTO " + dialect.table(model.table) + context.alias + " (" + names + ") VALUES " + values + tail));
         });
     }
 

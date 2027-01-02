@@ -73,23 +73,25 @@ public final class Update<T, ID> extends Write<T, Update<T, ID>> {
         StringJoiner differences = new StringJoiner(" OR ", " AND (", ")");
         changes.forEach((col, a) -> {
             fill.checkEditable(col);
-            String expr = a.op.isEmpty() ? "" : col.name() + a.op;
-            String rhs = a.value instanceof Model.Col source ? source.name()
+            String name = dialect.column(col.name());
+            String expr = a.op.isEmpty() ? "" : name + a.op;
+            String rhs = a.value instanceof Model.Col source ? dialect.column(source.name())
                     : a.value == null ? "NULL" : dialect.parameter(b.column(col), a.value);
-            set.add(col.name() + " = " + expr + rhs);
-            if (ifChanged) differences.add(statements.changed(col.name(), expr + rhs));
+            set.add(name + " = " + expr + rhs);
+            if (ifChanged) differences.add(statements.changed(name, expr + rhs));
         });
         StringBuilder guards = new StringBuilder();
         edits.forEach((col, values) -> {
             fill.checkEditable(col);
             var patch = dialect.patch(b.column(col), List.copyOf(values));
-            set.add(col.name() + " = " + patch.expression());
-            if (ifChanged) differences.add(statements.changed(col.name(), patch.expression()));
+            String name = dialect.column(col.name());
+            set.add(name + " = " + patch.expression());
+            if (ifChanged) differences.add(statements.changed(name, patch.expression()));
             for (String guard : patch.guards()) guards.append(" AND (").append(guard).append(")");
         });
         String where = filter(b, true);
         if (ifChanged) guards.append(differences);
-        fill.updateValues().forEach((c, v) -> set.add(c.name() + " = " + b.add(v)));
-        return b.finish("UPDATE " + model.table + " SET " + set + where + guards);
+        fill.updateValues().forEach((c, v) -> set.add(dialect.column(c.name()) + " = " + b.add(v)));
+        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + where + guards);
     }
 }

@@ -17,6 +17,10 @@ public interface ColumnDialect {
         public String parameter(Object value) { return bind.apply(value); }
     }
 
+    /** Qualified table name ("table" or "schema.table"); default keeps core's unquoted form. */
+    default String table(String name) { return name; }
+    /** Single column name (also used for result aliases); default keeps core's unquoted form. */
+    default String column(String name) { return name; }
     default String parameter(Column column, Object value) { return column.parameter(value); }
     default String read(Column column, Path<?, ?> path) { throw unsupported(); }
     default String argument(Column column, Path<?, ?> path, Object value) { throw unsupported(); }

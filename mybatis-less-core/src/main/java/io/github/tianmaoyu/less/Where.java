@@ -99,7 +99,7 @@ public abstract class Where<T, S extends Where<T, S>> {
 
     final String filter(Sql.Bind b, boolean required) {
         if (key != null) {
-            String prefix = " WHERE " + model.id.name() + " = " + b.add(key);
+            String prefix = " WHERE " + dialect.column(model.id.name()) + " = " + b.add(key);
             return prefix + additionalFilter(b);
         }
         if (parts.isEmpty() && required) throw new IllegalStateException("Refusing write without WHERE");
@@ -117,7 +117,7 @@ public abstract class Where<T, S extends Where<T, S>> {
             this.path = path;
         }
 
-        private String left(Sql.Bind b) { return path == null ? col.name() : dialect.read(b.column(col), path); }
+        private String left(Sql.Bind b) { return path == null ? dialect.column(col.name()) : dialect.read(b.column(col), path); }
         private void check(Object value) {
             Objects.requireNonNull(value, "Use isNull() or isNotNull()");
             if (path == null) col.check(value);

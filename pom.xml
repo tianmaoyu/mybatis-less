@@ -9,5 +9,6 @@
     <modules>
         <module>mybatis-less-core</module>
         <module>mybatis-less-postgresql</module>
+        <module>mybatis-less-mysql</module>
     </modules>
 </project>

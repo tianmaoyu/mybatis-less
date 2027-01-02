@@ -7,6 +7,6 @@ public final class Delete<T> extends Write<T, Delete<T>> {
     public int execute() { return mapper.lessDelete(build()); }
     @Override Sql build() {
         Sql.Bind b = new Sql.Bind();
-        return b.finish("DELETE FROM " + model.table + filter(b, true));
+        return b.finish("DELETE FROM " + dialect.table(model.table) + filter(b, true));
     }
 }

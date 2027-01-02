@@ -2,9 +2,9 @@ name: MyBatis Less Core
 on:
   push:
     branches: [feat/less-core, main]
-    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', '.github/workflows/less-core.yml']
+    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
   pull_request:
-    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', '.github/workflows/less-core.yml']
+    paths: ['pom.xml', 'mybatis-less-core/**', 'mybatis-less-postgresql/**', 'mybatis-less-mysql/**', '.github/workflows/less-core.yml']
 permissions:
   contents: read
 jobs:
@@ -48,4 +48,4 @@ jobs:
         if: success() || failure()
         env:
           LESS_JDBC_URL: jdbc:mysql://127.0.0.1:3306/less_test?sslMode=DISABLED&allowPublicKeyRetrieval=true
-        run: mvn -B -ntp -f mybatis-less-core/pom.xml test
+        run: mvn -B -ntp -pl mybatis-less-core,mybatis-less-mysql -am test

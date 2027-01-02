@@ -37,7 +37,8 @@ final class Batches {
         ids.forEach(m.id::check);
         return chunks(mapper, ids, 1, 0, chunk -> {
             Sql.Bind b = new Sql.Bind();
-            return mapper.lessDelete(b.finish("DELETE FROM " + m.table + " WHERE " + b.in(m.id, chunk)));
+            return mapper.lessDelete(b.finish("DELETE FROM " + mapper.columnDialect().table(m.table)
+                    + " WHERE " + b.in(mapper.columnDialect(), m.id, chunk)));
         });
     }
 }

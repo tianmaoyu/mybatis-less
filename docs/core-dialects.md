@@ -191,7 +191,7 @@ PG 的 DML RETURNING 建议用 `@SelectProvider(affectData = true)`，配合刷�
 |---|---|---|
 | 0.1 基础版 | 独立 core，先实现查询、更新和 MyBatis 调用，再补齐单表 CRUD、分组、分页与批量 | 不装任何插件，在 PG 和 MySQL 各跑一次相同的 Mapper 测试。旧 XML 与新方法同事务回滚。验证更新保护、同列多次绑定、特殊字符、空集合、并列分页与批次失败。 |
 | 0.2 PostgreSQL | 插件发现、名称引用、批量更新、RETURNING、指定冲突目标 | 原有业务 Mapper 无修改通过 0.1 测试。专有测试验证错选数据源报错、类型推断、约束冲突、回传和回滚。 |
-| 0.3 MySQL | 插件、主键回写、重复键更新、评估派生表方案 | MySQL 8.4 + InnoDB 通过通用测试。验证多唯一键、未改变值时的行数、空值和事务边界。 |
+| 0.3 MySQL | 插件、主键回写、重复键更新、评估派生表方案 | MySQL 8.4 + InnoDB 通过通用测试。验证多唯一键、未改变值时的行数、空值和事务边界。（已交付于 `mybatis-less-mysql`，调用方式与实测见 [README MySQL 章节](../README.md#mysql-专用扩展) 与 [docs/mysql.md](mysql.md)；标识符引用通过 `ColumnDialect.table/column` 钩子实现。） |
 | 双数据源与迁移 | 一个应用中同时配置两套工厂，逐个迁移库存、收货单等简单 Mapper | 并发执行两套 Mapper 不串方言。移除插件后公共接口仍可在约定的表结构上运行。最后再归档旧原型。 |
 
 首个试点建议从库存查询和条件扣减入手。分页返回、原生 XML 统计、扣减和回滚都通过，再迁移其他表。不要一次替换整个项目的 Mapper。
@@ -203,7 +203,7 @@ PG 的 DML RETURNING 建议用 `@SelectProvider(affectData = true)`，配合刷�
 | 脚本 | 验证状态 |
 |---|---|
 | [PostgreSQL](sql/postgresql.sql) | 在本地 PostgreSQL 19.0 的 PGEE 0.3.0-rc1 构建上执行通过。通用 CASE 与专用更新都得到 6、7、8，第二页返回 102，重复扣减仅成功一次，业务键冲突回传 101，批删后保留 103，回滚后 0 行。社区版仍需跑集成测试。 |
-| [MySQL](sql/mysql.sql) | 目标为 MySQL 8.4 InnoDB。当前环境没有 MySQL 服务，尚未实测。 |
+| [MySQL](sql/mysql.sql) | 目标为 MySQL 8.4 InnoDB。已在 Docker MySQL 8.4.13（InnoDB）实测通过：5 项检查均为 1，回滚后 `less_stock` 为 0 行。 |
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 -d less_test -f docs/sql/postgresql.sql

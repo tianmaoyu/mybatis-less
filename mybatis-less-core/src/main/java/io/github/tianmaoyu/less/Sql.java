@@ -40,9 +40,9 @@ public final class Sql {
             args.add(value);
             return path;
         }
-        String in(Model.Col col, Collection<?> values) {
+        String in(ColumnDialect dialect, Model.Col col, Collection<?> values) {
             if (values.isEmpty()) return "1 = 0";
-            StringJoiner list = new StringJoiner(", ", col.name() + " IN (", ")");
+            StringJoiner list = new StringJoiner(", ", dialect.column(col.name()) + " IN (", ")");
             for (Object v : values) {
                 col.check(Objects.requireNonNull(v, "Null IN value"));
                 list.add(add(v));

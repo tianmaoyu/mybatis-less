@@ -19,7 +19,7 @@ final class Model {
             if (value != null && !type.isInstance(value))
                 throw new IllegalArgumentException(name + " expects " + type.getName());
         }
-        String select() { return name + " AS " + field.getName(); }
+        String select(ColumnDialect dialect) { return dialect.column(name) + " AS " + dialect.column(field.getName()); }
     }
 
     private static final ClassValue<Model> MODELS = new ClassValue<>() {
@@ -41,8 +41,11 @@ final class Model {
     final List<Col> columns;
     final Col id;
     final boolean generated;
-    final String projection;
     private final Map<String, Col> properties = new LinkedHashMap<>();
+
+    String projection(ColumnDialect dialect) {
+        return columns.stream().map(c -> c.select(dialect)).collect(Collectors.joining(", "));
+    }
 
     static String identifier(String value) {
         if (!value.matches("[a-z_][a-z0-9_]*"))
@@ -85,7 +88,6 @@ final class Model {
             throw new IllegalArgumentException("Expected one id or @Id on " + entity);
         generated = id.field().isAnnotationPresent(Id.class) && id.field().getAnnotation(Id.class).generated();
         columns = List.copyOf(properties.values());
-        projection = columns.stream().map(Col::select).collect(Collectors.joining(", "));
     }
 
     Object key(Object row, boolean insert) {

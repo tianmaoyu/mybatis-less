@@ -193,7 +193,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         StringBuilder audit = new StringBuilder();
         fill.updateValues().forEach((c, v) -> {
             if (keys.containsKey(c)) throw new IllegalArgumentException("Auto-filled match key: " + c.name());
-            audit.append(", ").append(c.name()).append(" = ").append(fixed.add(v));
+            audit.append(", ").append(dialect.column(c.name())).append(" = ").append(fixed.add(v));
         });
         var strategy = statements.valuesStrategy();
         int fixedCount = fixed.size();
@@ -229,9 +229,9 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         }
         StringJoiner match = new StringJoiner(" AND ");
         int k = 0;
-        for (var key : keys.keySet()) match.add(key.name() + " = " + alias + "." + aliases.get(k++));
+        for (var key : keys.keySet()) match.add(dialect.column(key.name()) + " = " + alias + "." + dialect.column(aliases.get(k++)));
         List<String> operands = new ArrayList<>();
-        for (int i = 0; i < changes.size(); i++) operands.add(alias + "." + aliases.get(k + i));
+        for (int i = 0; i < changes.size(); i++) operands.add(alias + "." + dialect.column(aliases.get(k + i)));
 
         if (arrays != null) {
             List<String> parameters = new ArrayList<>(aliases.size());
@@ -270,7 +270,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         StringBuilder guards = new StringBuilder();
         for (int i = 0; i < changes.size(); i++) {
             var change = changes.get(i);
-            String name = change.col.name();
+            String name = dialect.column(change.col.name());
             String lhs = name + " = ";
             switch (change.op) {
                 case EQ, NE, GT, GE, LT, LE -> guards.append(" AND ").append(name)
@@ -294,20 +294,20 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         if (source != null) {
             predicate = source.match;
         } else if (keys.size() == 1) {
-            predicate = b.in(keys.keySet().iterator().next(), chunk.stream().map(r -> r.keys.get(0)).toList());
+            predicate = b.in(dialect, keys.keySet().iterator().next(), chunk.stream().map(r -> r.keys.get(0)).toList());
         } else {
             StringJoiner terms = new StringJoiner(" OR ", "(", ")");
             for (var row : chunk) terms.add(match(row, b));
             predicate = terms.toString();
         }
-        return b.finish("UPDATE " + model.table + " SET " + set + audit
+        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + audit
                 + (source == null ? "" : source.from) + " WHERE " + predicate + scope + guards);
     }
 
     private String match(Row row, Sql.Bind b) {
         StringJoiner term = new StringJoiner(" AND ", "(", ")");
         int i = 0;
-        for (var key : keys.keySet()) term.add(key.name() + " = " + b.add(row.keys.get(i++)));
+        for (var key : keys.keySet()) term.add(dialect.column(key.name()) + " = " + b.add(row.keys.get(i++)));
         return term.toString();
     }
 
@@ -315,7 +315,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         if (source != null) return source.operands.get(index);
         StringBuilder expr = new StringBuilder("CASE");
         boolean single = keys.size() == 1;
-        if (single) expr.append(" ").append(keys.keySet().iterator().next().name());
+        if (single) expr.append(" ").append(dialect.column(keys.keySet().iterator().next().name()));
         for (Row row : chunk) {
             String test = single ? b.add(row.keys.get(0)) : match(row, b);
             expr.append(" WHEN ").append(test).append(" THEN ").append(dialect.parameter(b.column(changes.get(index).col), row.values[index]));

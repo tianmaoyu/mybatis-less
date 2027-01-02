@@ -38,6 +38,13 @@
             <version>3.0.4</version>
             <scope>test</scope>
         </dependency>
+        <!-- Align the test-only Boot logging stack with SLF4J 2 instead of the pool's transitive 1.x. -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>2.0.16</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
         <plugins>

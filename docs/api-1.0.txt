@@ -1,0 +1,576 @@
+less.ArrayField INTERFACE T,E
+less.ArrayField#append(E) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#appendAll(Collection<? extends E>) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#appendIfAbsent(E) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#contains(E) -> ColumnDialect.Predicate<T>
+less.ArrayField#containsAll(Collection<? extends E>) -> ColumnDialect.Predicate<T>
+less.ArrayField#containsAny(Collection<? extends E>) -> ColumnDialect.Predicate<T>
+less.ArrayField#isEmpty() -> ColumnDialect.Predicate<T>
+less.ArrayField#path() -> ColumnDialect.Path<T, ?>
+less.ArrayField#prepend(E) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#remove(E) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#removeAt(int) -> ColumnDialect.Edit<List<E>>
+less.ArrayField#size() -> Size<T>
+less.ArrayField.Check ENUM
+less.ArrayField.Edit RECORD E
+less.ArrayField.Edit#op() -> Op
+less.ArrayField.Edit#value() -> Object
+less.ArrayField.ObjectsPath INTERFACE T,E
+less.ArrayField.ObjectsPath#anyMatch(Consumer<ElementCriteria.Match<E>>) -> ColumnDialect.Predicate<T>
+less.ArrayField.ObjectsPath#removeIf(Consumer<ElementCriteria.Match<E>>) -> ColumnDialect.Edit<List<E>>
+less.ArrayField.ObjectsPath#update(Consumer<ElementCriteria.Update<E>>) -> ColumnDialect.Edit<List<E>>
+less.ArrayField.Op ENUM
+less.ArrayField.Size RECORD T
+less.ArrayField.Size#path() -> ColumnDialect.Path<T, ?>
+less.ArrayField.Size#root() -> Getter<T, ?>
+less.ArrayField.Test RECORD T
+less.ArrayField.Test#check() -> Check
+less.ArrayField.Test#path() -> ColumnDialect.Path<T, ?>
+less.ArrayField.Test#value() -> Object
+less.BatchCountMismatchException CLASS
+less.BatchCountMismatchException#actual() -> int
+less.BatchCountMismatchException#expected() -> int
+less.BatchUpdate CLASS T
+less.BatchUpdate#columns(Getter<T, ?>[]) -> BatchUpdate<T>
+less.BatchUpdate#matchBy(Getter<T, ?>[]) -> BatchUpdate<T>
+less.BatchUpdateFrom CLASS T,R
+less.BatchUpdateFrom#and(Getter<T, V>, Void[]) -> RowStep<V> V
+less.BatchUpdateFrom#decrement(Getter<T, N>, Function<R, N>) -> BatchUpdateFrom<T, R> N extends Number
+less.BatchUpdateFrom#decrementIfEnough(Getter<T, N>, Function<R, N>) -> BatchUpdateFrom<T, R> N extends Number
+less.BatchUpdateFrom#execute() -> long
+less.BatchUpdateFrom#executeOrThrow() -> long
+less.BatchUpdateFrom#ifChanged() -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom#increment(Getter<T, ? extends Number>, Number) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom#increment(Getter<T, N>, Function<R, N>) -> BatchUpdateFrom<T, R> N extends Number
+less.BatchUpdateFrom#on(Getter<T, V>, Function<R, V>) -> BatchUpdateFrom<T, R> V
+less.BatchUpdateFrom#preview() -> List<SqlPreview>
+less.BatchUpdateFrom#returning() -> List<T>
+less.BatchUpdateFrom#returning(Getter<T, V>) -> List<V> V
+less.BatchUpdateFrom#set(Getter<T, N>) -> Delta<N> N extends Number
+less.BatchUpdateFrom#set(Getter<T, V>, Function<R, V>) -> BatchUpdateFrom<T, R> V
+less.BatchUpdateFrom#unnest() -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom#where(Getter<T, V>) -> RowStep<V> V
+less.BatchUpdateFrom.Delta CLASS N extends Number
+less.BatchUpdateFrom.Delta#minus(Function<R, N>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.Delta#plus(Function<R, N>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep CLASS V
+less.BatchUpdateFrom.RowStep#between(Function<R, V>, Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#eq(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#ge(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#gt(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#le(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#lt(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.BatchUpdateFrom.RowStep#ne(Function<R, V>) -> BatchUpdateFrom<T, R>
+less.Column ANNOTATION_TYPE
+less.Column#defaultIfNull() -> boolean
+less.Column#readOnly() -> boolean
+less.Column#value() -> String
+less.ColumnDialect INTERFACE
+less.ColumnDialect#argument(Column, Path<?, ?>, Object) -> String
+less.ColumnDialect#array(Getter<T, E[]>) -> ArrayField<T, E> T,E
+less.ColumnDialect#column(String) -> String
+less.ColumnDialect#decode(Path<?, V>, String) -> V V
+less.ColumnDialect#document(Getter<T, D>) -> JsonDocument<T, D> T,D
+less.ColumnDialect#parameter(Column, Object) -> String
+less.ColumnDialect#patch(Column, List<Change>) -> Patch
+less.ColumnDialect#project(Column, Path<?, ?>) -> String
+less.ColumnDialect#read(Column, Path<?, ?>) -> String
+less.ColumnDialect#table(String) -> String
+less.ColumnDialect#test(Column, Predicate<?>) -> String
+less.ColumnDialect#unquotedProjection() -> boolean
+less.ColumnDialect.Change RECORD
+less.ColumnDialect.Change#path() -> Path<?, ?>
+less.ColumnDialect.Change#value() -> Object
+less.ColumnDialect.Column RECORD
+less.ColumnDialect.Column#bind() -> Function<Object, String>
+less.ColumnDialect.Column#field() -> Field
+less.ColumnDialect.Column#name() -> String
+less.ColumnDialect.Column#parameter(Object) -> String
+less.ColumnDialect.Edit INTERFACE V
+less.ColumnDialect.Patch RECORD
+less.ColumnDialect.Patch#expression() -> String
+less.ColumnDialect.Patch#guards() -> List<String>
+less.ColumnDialect.Path INTERFACE T,V
+less.ColumnDialect.Path#root() -> Getter<T, ?>
+less.ColumnDialect.Predicate INTERFACE T
+less.ColumnDialect.Predicate#path() -> Path<T, ?>
+less.ColumnQuery CLASS T,V
+less.ColumnQuery#value() -> Optional<V>
+less.ColumnQuery#values() -> List<V>
+less.CursorPage RECORD T,K
+less.CursorPage#<init>(List<T>, K, boolean) -> constructor
+less.CursorPage#hasNext() -> boolean
+less.CursorPage#nextCursor() -> K
+less.CursorPage#records() -> List<T>
+less.Delete CLASS T
+less.Delete#execute() -> int
+less.ElementCriteria CLASS E,S extends ElementCriteria<E, S>
+less.ElementCriteria#and(Getter<E, V>) -> Comparison<V> V
+less.ElementCriteria#get(Getter<E, V>) -> Comparison<V> V
+less.ElementCriteria#where(Getter<E, V>) -> Comparison<V> V
+less.ElementCriteria.Assignment RECORD
+less.ElementCriteria.Assignment#field() -> Getter<?, ?>
+less.ElementCriteria.Assignment#value() -> Object
+less.ElementCriteria.Comparison CLASS V
+less.ElementCriteria.Comparison#eq(V) -> S
+less.ElementCriteria.Comparison#ge(V) -> S
+less.ElementCriteria.Comparison#gt(V) -> S
+less.ElementCriteria.Comparison#le(V) -> S
+less.ElementCriteria.Comparison#lt(V) -> S
+less.ElementCriteria.Comparison#ne(V) -> S
+less.ElementCriteria.Condition RECORD
+less.ElementCriteria.Condition#field() -> Getter<?, ?>
+less.ElementCriteria.Condition#operator() -> Operator
+less.ElementCriteria.Condition#value() -> Object
+less.ElementCriteria.Match CLASS E
+less.ElementCriteria.Operator ENUM
+less.ElementCriteria.Plan RECORD
+less.ElementCriteria.Plan#assignments() -> List<Assignment>
+less.ElementCriteria.Plan#conditions() -> List<Condition>
+less.ElementCriteria.Update CLASS E
+less.ElementCriteria.Update#set(Getter<E, V>, V) -> Update<E> V
+less.EntityUpdate CLASS T
+less.EntityUpdate#set(Getter<T, ?>[]) -> BatchUpdate<T>
+less.FillRules CLASS
+less.FillRules#audit(Supplier<?>, Supplier<String>) -> FillRules static
+less.FillRules#builder() -> Builder static
+less.FillRules.Builder CLASS
+less.FillRules.Builder#audit(Supplier<?>, Supplier<String>, Supplier<?>) -> Builder
+less.FillRules.Builder#build() -> FillRules
+less.FillRules.Builder#defaultOnInsert(String, Supplier<?>) -> Builder
+less.FillRules.Builder#onInsert(String, Supplier<?>) -> Builder
+less.FillRules.Builder#onUpdate(String, Supplier<?>) -> Builder
+less.FillRules.Builder#onWrite(String, Supplier<?>) -> Builder
+less.Getter INTERFACE T,V
+less.Id ANNOTATION_TYPE
+less.Id#generated() -> boolean
+less.Ignore ANNOTATION_TYPE
+less.Insert CLASS T
+less.Insert#<init>(LessMapper<T, ?>, Getter<T, ?>[]) -> constructor
+less.Insert#execute() -> long
+less.Insert#insertArrays() -> SqlDialect.Unnest
+less.Insert#preview() -> List<SqlPreview>
+less.Insert#requireGeneratedKey() -> void
+less.Insert#run(boolean, java.util.function.ToIntFunction<Sql>) -> long
+less.Insert#suffix(InsertContext, boolean) -> String
+less.Insert#values(List<T>) -> Insert<T>
+less.Insert#values(T) -> Insert<T>
+less.Insert#writeGeneratedKey(T, Object) -> void
+less.Insert.InsertContext CLASS
+less.Insert.InsertContext#alias(String) -> void
+less.Insert.InsertContext#checkDistinct(List<Getter<T, ?>>) -> void
+less.Insert.InsertContext#column(Getter<T, ?>, boolean) -> String
+less.Insert.InsertContext#name(Getter<T, ?>) -> String
+less.Insert.InsertContext#parameter(Getter<T, ?>, Object) -> String
+less.Insert.InsertContext#projection() -> String
+less.Insert.InsertContext#requireValues(Getter<T, ?>, java.util.function.Predicate<Object>) -> void
+less.Insert.InsertContext#updateBindings() -> Map<String, String>
+less.JsonDocument INTERFACE T,D
+less.JsonDocument#anyMatch(Getter<D, List<E>>, Consumer<ElementCriteria.Match<E>>) -> ColumnDialect.Predicate<T> E
+less.JsonDocument#append(Getter<D, List<E>>, E) -> Operation<T> E
+less.JsonDocument#appendAll(Getter<D, List<E>>, Collection<? extends E>) -> Operation<T> E
+less.JsonDocument#appendIfAbsent(Getter<D, List<E>>, E) -> Operation<T> E
+less.JsonDocument#array(Getter<D, List<E>>) -> ArrayField.ObjectsPath<T, E> E
+less.JsonDocument#contains(Getter<D, List<E>>, E) -> ColumnDialect.Predicate<T> E
+less.JsonDocument#containsAll(Getter<D, List<E>>, Collection<? extends E>) -> ColumnDialect.Predicate<T> E
+less.JsonDocument#containsAny(Getter<D, List<E>>, Collection<? extends E>) -> ColumnDialect.Predicate<T> E
+less.JsonDocument#decrement(Getter<D, N>, N) -> Operation<T> N extends Number
+less.JsonDocument#delete(Getter<D, ?>) -> Operation<T>
+less.JsonDocument#exists() -> ColumnDialect.Predicate<T>
+less.JsonDocument#get(Getter<D, V>) -> JsonDocument<T, V> V
+less.JsonDocument#increment(Getter<D, N>, N) -> Operation<T> N extends Number
+less.JsonDocument#isEmpty(Getter<D, List<E>>) -> ColumnDialect.Predicate<T> E
+less.JsonDocument#isJsonNull() -> ColumnDialect.Predicate<T>
+less.JsonDocument#merge(Getter<D, V>, V) -> Operation<T> V
+less.JsonDocument#missing() -> ColumnDialect.Predicate<T>
+less.JsonDocument#prepend(Getter<D, List<E>>, E) -> Operation<T> E
+less.JsonDocument#remove(Getter<D, List<E>>, E) -> Operation<T> E
+less.JsonDocument#removeAt(Getter<D, List<E>>, int) -> Operation<T> E
+less.JsonDocument#removeIf(Getter<D, List<E>>, Consumer<ElementCriteria.Match<E>>) -> Operation<T> E
+less.JsonDocument#set(Getter<D, V>, V) -> Operation<T> V
+less.JsonDocument#setNull(Getter<D, ?>) -> Operation<T>
+less.JsonDocument#size(Getter<D, List<E>>) -> ColumnDialect.Path<T, Integer> E
+less.JsonDocument#update(Getter<D, List<E>>, Consumer<ElementCriteria.Update<E>>) -> Operation<T> E
+less.JsonDocument.Editor CLASS T,D
+less.JsonDocument.Editor#append(Getter<D, List<E>>, E) -> Editor<T, D> E
+less.JsonDocument.Editor#appendAll(Getter<D, List<E>>, Collection<? extends E>) -> Editor<T, D> E
+less.JsonDocument.Editor#appendIfAbsent(Getter<D, List<E>>, E) -> Editor<T, D> E
+less.JsonDocument.Editor#decrement(Getter<D, N>, N) -> Editor<T, D> N extends Number
+less.JsonDocument.Editor#delete(Getter<D, ?>) -> Editor<T, D>
+less.JsonDocument.Editor#get(Getter<D, V>, Consumer<Editor<T, V>>) -> Editor<T, D> V
+less.JsonDocument.Editor#increment(Getter<D, N>, N) -> Editor<T, D> N extends Number
+less.JsonDocument.Editor#merge(Getter<D, V>, V) -> Editor<T, D> V
+less.JsonDocument.Editor#prepend(Getter<D, List<E>>, E) -> Editor<T, D> E
+less.JsonDocument.Editor#remove(Getter<D, List<E>>, E) -> Editor<T, D> E
+less.JsonDocument.Editor#removeAt(Getter<D, List<E>>, int) -> Editor<T, D> E
+less.JsonDocument.Editor#removeIf(Getter<D, List<E>>, Consumer<ElementCriteria.Match<E>>) -> Editor<T, D> E
+less.JsonDocument.Editor#set(Getter<D, V>, V) -> Editor<T, D> V
+less.JsonDocument.Editor#setNull(Getter<D, ?>) -> Editor<T, D>
+less.JsonDocument.Editor#update(Getter<D, List<E>>, Consumer<ElementCriteria.Update<E>>) -> Editor<T, D> E
+less.JsonDocument.Filter CLASS T,D
+less.JsonDocument.Filter#anyMatch(Getter<D, List<E>>, Consumer<ElementCriteria.Match<E>>) -> Filter<T, D> E
+less.JsonDocument.Filter#contains(Getter<D, List<E>>, E) -> Filter<T, D> E
+less.JsonDocument.Filter#containsAll(Getter<D, List<E>>, Collection<? extends E>) -> Filter<T, D> E
+less.JsonDocument.Filter#containsAny(Getter<D, List<E>>, Collection<? extends E>) -> Filter<T, D> E
+less.JsonDocument.Filter#exists(Getter<D, ?>) -> Filter<T, D>
+less.JsonDocument.Filter#get(Getter<D, V>) -> Comparison<V> V
+less.JsonDocument.Filter#get(Getter<D, V>, Consumer<Filter<T, V>>) -> Filter<T, D> V
+less.JsonDocument.Filter#isEmpty(Getter<D, List<E>>) -> Filter<T, D> E
+less.JsonDocument.Filter#isJsonNull(Getter<D, ?>) -> Filter<T, D>
+less.JsonDocument.Filter#missing(Getter<D, ?>) -> Filter<T, D>
+less.JsonDocument.Filter#size(Getter<D, List<E>>) -> Comparison<Integer> E
+less.JsonDocument.Filter.Comparison CLASS V
+less.JsonDocument.Filter.Comparison#between(V, V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#eq(V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#ge(V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#gt(V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#le(V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#lt(V) -> Filter<T, D>
+less.JsonDocument.Filter.Comparison#ne(V) -> Filter<T, D>
+less.JsonDocument.Operation RECORD T
+less.JsonDocument.Operation#<init>(ColumnDialect.Path<T, ?>, Object) -> constructor
+less.JsonDocument.Operation#path() -> ColumnDialect.Path<T, ?>
+less.JsonDocument.Operation#value() -> Object
+less.LessMapper INTERFACE T,ID
+less.LessMapper#batchSize() -> int
+less.LessMapper#columnDialect() -> ColumnDialect
+less.LessMapper#delete() -> Delete<T>
+less.LessMapper#deleteById(ID) -> int
+less.LessMapper#deleteByIds(Collection<ID>) -> long
+less.LessMapper#fillRules() -> FillRules
+less.LessMapper#findById(ID) -> Optional<T>
+less.LessMapper#findByIds(Collection<ID>) -> List<T>
+less.LessMapper#insert(List<T>) -> long
+less.LessMapper#insert(T) -> int
+less.LessMapper#insertBatch(List<T>) -> long
+less.LessMapper#insertInto(Getter<T, ?>[]) -> Insert<T>
+less.LessMapper#lessCount(Sql) -> long
+less.LessMapper#lessDelete(Sql) -> int
+less.LessMapper#lessGroups(Sql) -> List<Map<String, Object>>
+less.LessMapper#lessInsert(Sql) -> int
+less.LessMapper#lessLockedRows(Sql) -> List<T>
+less.LessMapper#lessNumber(Sql) -> java.math.BigDecimal
+less.LessMapper#lessRows(Sql) -> List<T>
+less.LessMapper#lessText(Sql) -> List<String>
+less.LessMapper#lessUpdate(Sql) -> int
+less.LessMapper#query() -> Query<T>
+less.LessMapper#select() -> Query<T>
+less.LessMapper#select(ColumnDialect.Path<T, V>) -> PathQuery<T, V> V
+less.LessMapper#select(Getter<T, ?>, Getter<T, ?>, Getter<T, ?>[]) -> Query<T>
+less.LessMapper#select(Getter<T, V>) -> ColumnQuery<T, V> V
+less.LessMapper#sqlDialect() -> SqlDialect
+less.LessMapper#update() -> Update<T, ID>
+less.LessMapper#update(List<T>) -> EntityUpdate<T>
+less.LessMapper#updateBatchById(List<R>, java.util.function.Function<R, ID>) -> BatchUpdateFrom<T, R> R
+less.LessMapper#updateBatchById(List<T>) -> BatchUpdate<T>
+less.LessMapper#updateFrom(List<R>) -> BatchUpdateFrom<T, R> R
+less.Page RECORD T
+less.Page#<init>(int, int, long, List<T>) -> constructor
+less.Page#number() -> int
+less.Page#records() -> List<T>
+less.Page#size() -> int
+less.Page#total() -> long
+less.PathQuery CLASS T,V
+less.PathQuery#limit(int) -> PathQuery<T, V>
+less.PathQuery#orderBy(Getter<T, ?>) -> Order
+less.PathQuery#preview() -> SqlPreview
+less.PathQuery#value() -> Optional<V>
+less.PathQuery#values() -> List<V>
+less.PathQuery.Order CLASS
+less.PathQuery.Order#asc() -> PathQuery<T, V>
+less.PathQuery.Order#desc() -> PathQuery<T, V>
+less.Query CLASS T
+less.Query#select(Getter<T, ?>[]) -> Query<T>
+less.Select CLASS T,S extends Select<T, S>
+less.Select#array(Getter<T, E[]>) -> ArrayFilter<E> E
+less.Select#avg(Getter<T, ? extends Number>) -> BigDecimal
+less.Select#count() -> long
+less.Select#cursor(K, int) -> CursorPage<T, K> K
+less.Select#distinct() -> S
+less.Select#distinctOn(Getter<T, ?>[]) -> S
+less.Select#exists() -> boolean
+less.Select#first() -> Optional<T>
+less.Select#forUpdate() -> S
+less.Select#groupBy(Getter<T, K>) -> Aggregates<K> K
+less.Select#groupByKey(Getter<T, K>) -> Map<K, List<T>> K
+less.Select#jsonb(Getter<T, D>, Consumer<JsonDocument.Filter<T, D>>) -> S D
+less.Select#limit(int) -> S
+less.Select#list() -> List<T>
+less.Select#mapBy(Getter<T, K>) -> Map<K, T> K
+less.Select#mapBy(Getter<T, K>, Getter<T, V>) -> Map<K, V> K,V
+less.Select#max(Getter<T, V>) -> V V
+less.Select#min(Getter<T, V>) -> V V
+less.Select#nowait() -> S
+less.Select#offset(long) -> S
+less.Select#one() -> Optional<T>
+less.Select#optional(Consumer<Group<T>>) -> S
+less.Select#orderBy(Getter<T, ?>) -> Order
+less.Select#orderByAsc(Getter<T, ?>) -> S
+less.Select#orderByDesc(Getter<T, ?>) -> S
+less.Select#page(int, int) -> Page<T>
+less.Select#preview() -> SqlPreview
+less.Select#seek(List<?>, int) -> CursorPage<T, List<Object>>
+less.Select#skipLocked() -> S
+less.Select#slice(int, int) -> Slice<T>
+less.Select#sum(Getter<T, ? extends Number>) -> BigDecimal
+less.Select.Aggregates CLASS K
+less.Select.Aggregates#avg(Getter<T, ? extends Number>) -> Map<K, BigDecimal>
+less.Select.Aggregates#count() -> Map<K, Long>
+less.Select.Aggregates#sum(Getter<T, ? extends Number>) -> Map<K, BigDecimal>
+less.Select.ArrayFilter CLASS E
+less.Select.ArrayFilter#contains(E) -> S
+less.Select.ArrayFilter#containsAll(Collection<? extends E>) -> S
+less.Select.ArrayFilter#containsAny(Collection<? extends E>) -> S
+less.Select.ArrayFilter#isEmpty() -> S
+less.Select.ArrayFilter#size() -> Step<Integer>
+less.Select.Order CLASS
+less.Select.Order#asc() -> S
+less.Select.Order#desc() -> S
+less.Slice RECORD T
+less.Slice#<init>(int, int, boolean, List<T>) -> constructor
+less.Slice#hasNext() -> boolean
+less.Slice#number() -> int
+less.Slice#records() -> List<T>
+less.Slice#size() -> int
+less.Sql CLASS
+less.Sql#getArgs() -> List<Object>
+less.Sql#provideSql(Sql) -> String static
+less.SqlDialect INTERFACE
+less.SqlDialect#changed(String, String) -> String
+less.SqlDialect#distinctOn(List<String>) -> String
+less.SqlDialect#ilike() -> String
+less.SqlDialect#limitedWrite(String, String, String, String, String, boolean) -> String
+less.SqlDialect#lockRows(LessMapper<T, ?>, Sql) -> List<T> T
+less.SqlDialect#membership(ColumnDialect, java.lang.reflect.Field, int) -> Unnest
+less.SqlDialect#returning(String) -> String
+less.SqlDialect#unnest(ColumnDialect) -> Unnest
+less.SqlDialect#valuesStrategy() -> Values
+less.SqlDialect#waitPolicy(boolean) -> String
+less.SqlDialect#writeRows(LessMapper<T, ?>, Sql) -> List<T> T
+less.SqlDialect.Unnest INTERFACE
+less.SqlDialect.Unnest#array(ColumnDialect.Column, int, IntFunction<Object>) -> String
+less.SqlDialect.Unnest#from(List<String>, String, List<String>) -> String
+less.SqlDialect.Unnest#handler() -> Class<? extends TypeHandler<?>>
+less.SqlDialect.Unnest#insert(List<String>) -> String
+less.SqlDialect.Unnest#membership(String, String) -> String
+less.SqlDialect.Values INTERFACE
+less.SqlDialect.Values#from(String, String, List<String>) -> String
+less.SqlDialect.Values#typedNull(String, String) -> String
+less.SqlPreview RECORD
+less.SqlPreview#<init>(String, List<Object>) -> constructor
+less.SqlPreview#parameters() -> List<Object>
+less.SqlPreview#sql() -> String
+less.SqlPreview#toString() -> String
+less.Table ANNOTATION_TYPE
+less.Table#schema() -> String
+less.Table#value() -> String
+less.Update CLASS T,ID
+less.Update#array(Getter<T, E[]>) -> ArrayEdit<E> E
+less.Update#coalesce(Getter<T, ?>) -> Update<T, ID>
+less.Update#coalesce(Object) -> Update<T, ID>
+less.Update#decrement(Getter<T, V>, V) -> Update<T, ID> V extends Number
+less.Update#decrementIfEnough(Getter<T, N>, N) -> Update<T, ID> N extends Number
+less.Update#divide(Getter<T, ?>) -> Update<T, ID>
+less.Update#divide(Number) -> Update<T, ID>
+less.Update#execute() -> int
+less.Update#executeOrThrow() -> int
+less.Update#greatest(Getter<T, ?>) -> Update<T, ID>
+less.Update#greatest(Number) -> Update<T, ID>
+less.Update#ifChanged() -> Update<T, ID>
+less.Update#increment(Getter<T, V>, V) -> Update<T, ID> V extends Number
+less.Update#jsonb(Getter<T, D>, Consumer<JsonDocument.Editor<T, D>>) -> Update<T, ID> D
+less.Update#least(Getter<T, ?>) -> Update<T, ID>
+less.Update#least(Number) -> Update<T, ID>
+less.Update#minus(Getter<T, ?>) -> Update<T, ID>
+less.Update#minus(Number) -> Update<T, ID>
+less.Update#multiply(Getter<T, ?>) -> Update<T, ID>
+less.Update#multiply(Number) -> Update<T, ID>
+less.Update#patch(JsonDocument.Operation<T>[]) -> Update<T, ID>
+less.Update#plus(Getter<T, ?>) -> Update<T, ID>
+less.Update#plus(Number) -> Update<T, ID>
+less.Update#set(ColumnDialect.Path<T, V>, ColumnDialect.Edit<V>) -> Update<T, ID> V
+less.Update#set(ColumnDialect.Path<T, V>, V) -> Update<T, ID> V
+less.Update#set(Getter<T, V>) -> AssignmentStep<V> V
+less.Update#set(Getter<T, V>, V) -> Update<T, ID> V
+less.Update#setNull(Getter<T, ?>) -> Update<T, ID>
+less.Update.ArrayEdit CLASS E
+less.Update.ArrayEdit#append(E) -> Update<T, ID>
+less.Update.ArrayEdit#appendAll(Collection<? extends E>) -> Update<T, ID>
+less.Update.ArrayEdit#appendIfAbsent(E) -> Update<T, ID>
+less.Update.ArrayEdit#prepend(E) -> Update<T, ID>
+less.Update.ArrayEdit#remove(E) -> Update<T, ID>
+less.Update.ArrayEdit#removeAt(int) -> Update<T, ID>
+less.Update.AssignmentStep CLASS V
+less.Update.AssignmentStep#minus(V) -> Update<T, ID>
+less.Update.AssignmentStep#plus(V) -> Update<T, ID>
+less.Update.AssignmentStep#to(Getter<T, V>) -> Update<T, ID>
+less.Where CLASS T,S extends Where<T, S>
+less.Where#and(ColumnDialect.Path<T, V>) -> Step<V> V
+less.Where#and(ColumnDialect.Predicate<T>) -> S
+less.Where#and(Consumer<Group<T>>) -> S
+less.Where#and(Getter<T, V>, Void[]) -> Step<V> V
+less.Where#andGroup(Consumer<Group<T>>) -> S
+less.Where#or(ColumnDialect.Path<T, V>) -> Step<V> V
+less.Where#or(ColumnDialect.Predicate<T>) -> S
+less.Where#or(Consumer<Group<T>>) -> S
+less.Where#or(Getter<T, V>, Void[]) -> Step<V> V
+less.Where#orGroup(Consumer<Group<T>>) -> S
+less.Where#where(ColumnDialect.Path<T, V>) -> Step<V> V
+less.Where#where(ColumnDialect.Predicate<T>) -> S
+less.Where#where(Getter<T, V>) -> Step<V> V
+less.Where.Group CLASS T
+less.Where.Step CLASS V
+less.Where.Step#between(V, V) -> S
+less.Where.Step#eq(Getter<T, V>, Void[]) -> S
+less.Where.Step#eq(V) -> S
+less.Where.Step#eqIfPresent(V) -> S
+less.Where.Step#ge(Getter<T, V>, Void[]) -> S
+less.Where.Step#ge(V) -> S
+less.Where.Step#gt(Getter<T, V>, Void[]) -> S
+less.Where.Step#gt(V) -> S
+less.Where.Step#ilike(V) -> S
+less.Where.Step#in(Collection<? extends V>) -> S
+less.Where.Step#isNotNull() -> S
+less.Where.Step#isNull() -> S
+less.Where.Step#le(Getter<T, V>, Void[]) -> S
+less.Where.Step#le(V) -> S
+less.Where.Step#like(V) -> S
+less.Where.Step#lt(Getter<T, V>, Void[]) -> S
+less.Where.Step#lt(V) -> S
+less.Where.Step#ne(Getter<T, V>, Void[]) -> S
+less.Where.Step#ne(V) -> S
+less.Where.Step#notIn(Collection<? extends V>) -> S
+less.Write CLASS T,S extends Write<T, S>
+less.Write#limit(int) -> S
+less.Write#orderBy(Getter<T, ?>) -> Order
+less.Write#preview() -> SqlPreview
+less.Write#returning() -> List<T>
+less.Write#returning(Getter<T, V>) -> List<V> V
+less.Write#returningOne() -> Optional<T>
+less.Write#skipLocked() -> S
+less.Write.Order CLASS
+less.Write.Order#asc() -> S
+less.Write.Order#desc() -> S
+less.mysql.GeneratedKeyHolder CLASS
+less.mysql.GeneratedKeyHolder#getValue() -> Object
+less.mysql.GeneratedKeyHolder#setValue(Object) -> void
+less.mysql.MySqlDialect CLASS
+less.mysql.MySqlDialect#<init>() -> constructor
+less.mysql.MySqlDialect#changed(String, String) -> String
+less.mysql.MySqlDialect#column(String) -> String
+less.mysql.MySqlDialect#table(String) -> String
+less.mysql.MySqlDialect#waitPolicy(boolean) -> String
+less.mysql.MySqlInsert CLASS T
+less.mysql.MySqlInsert#execute() -> long
+less.mysql.MySqlInsert#onDuplicateKeyUpdate(Getter<T, ?>[]) -> MySqlInsert<T>
+less.mysql.MySqlInsert#suffix(InsertContext, boolean) -> String
+less.mysql.MySqlInsert#values(List<T>) -> MySqlInsert<T>
+less.mysql.MySqlInsert#values(T) -> MySqlInsert<T>
+less.mysql.MySqlMapper INTERFACE T,ID
+less.mysql.MySqlMapper#columnDialect() -> MySqlDialect
+less.mysql.MySqlMapper#insertInto(Getter<T, ?>[]) -> MySqlInsert<T>
+less.mysql.MySqlMapper#insertWithGeneratedKey(T) -> int
+less.mysql.MySqlMapper#lessInsertGeneratedKey(Sql, GeneratedKeyHolder) -> int
+less.mysql.MySqlMapper#lessMysqlInsert(Sql) -> int
+less.mysql.MySqlMapper#sqlDialect() -> SqlDialect
+less.mysql.MySqlStatements CLASS
+less.mysql.MySqlStatements#insert(Sql, ProviderContext) -> String static
+less.mysql.MySqlStatements#insertKey(Sql, ProviderContext) -> String static
+less.pg.JacksonCodec CLASS
+less.pg.JacksonCodec#<init>(ObjectMapper) -> constructor
+less.pg.JacksonCodec#decode(String, Class<V>) -> V V
+less.pg.JacksonCodec#encode(Object) -> String
+less.pg.JacksonCodec#property(Class<?>, Method) -> String
+less.pg.JsonCodec INTERFACE
+less.pg.JsonCodec#decode(String, Class<V>) -> V V
+less.pg.JsonCodec#decodeList(String, Class<E>) -> java.util.List<E> E
+less.pg.JsonCodec#encode(Object) -> String
+less.pg.JsonCodec#property(Class<?>, Method) -> String
+less.pg.JsonPath CLASS T,V
+less.pg.JsonPath#array(Getter<V, List<E>>) -> ArrayPath<T, E> E
+less.pg.JsonPath#decrement(Getter<V, N>, N) -> Operation<T> N extends Number
+less.pg.JsonPath#delete() -> ColumnDialect.Edit<V>
+less.pg.JsonPath#delete(Getter<V, ?>) -> Operation<T>
+less.pg.JsonPath#exists() -> ColumnDialect.Predicate<T>
+less.pg.JsonPath#get(Getter<V, A>, Getter<A, B>, Getter<B, R>) -> JsonPath<T, R> A,B,R
+less.pg.JsonPath#get(Getter<V, A>, Getter<A, R>) -> JsonPath<T, R> A,R
+less.pg.JsonPath#get(Getter<V, R>) -> JsonPath<T, R> R
+less.pg.JsonPath#get(ListGetter<V, E>) -> ArrayPath<T, E> E
+less.pg.JsonPath#increment(Getter<V, N>, N) -> Operation<T> N extends Number
+less.pg.JsonPath#isJsonNull() -> ColumnDialect.Predicate<T>
+less.pg.JsonPath#jsonNull() -> ColumnDialect.Edit<V>
+less.pg.JsonPath#merge(Getter<V, R>, R) -> Operation<T> R
+less.pg.JsonPath#merge(V) -> ColumnDialect.Edit<V>
+less.pg.JsonPath#missing() -> ColumnDialect.Predicate<T>
+less.pg.JsonPath#root() -> Getter<T, ?>
+less.pg.JsonPath#setNull(Getter<V, ?>) -> Operation<T>
+less.pg.JsonPath.ArrayPath CLASS T,E
+less.pg.JsonPath.ArrayPath#at(int) -> JsonPath<T, E>
+less.pg.JsonPath.ArrayPath#path() -> ArrayPath<T, E>
+less.pg.JsonPath.ListGetter INTERFACE A,E
+less.pg.Jsonb ANNOTATION_TYPE
+less.pg.JsonbTypeHandler CLASS V
+less.pg.JsonbTypeHandler#<init>(Class<V>, JsonCodec) -> constructor
+less.pg.JsonbTypeHandler#getNullableResult(CallableStatement, int) -> V
+less.pg.JsonbTypeHandler#getNullableResult(ResultSet, String) -> V
+less.pg.JsonbTypeHandler#getNullableResult(ResultSet, int) -> V
+less.pg.JsonbTypeHandler#setNonNullParameter(PreparedStatement, int, V, JdbcType) -> void
+less.pg.PgArrayTypeHandler CLASS
+less.pg.PgArrayTypeHandler#setNonNullParameter(PreparedStatement, int, Object, JdbcType) -> void
+less.pg.PgArrays CLASS
+less.pg.PgArrays#register(Configuration, Class<?>[]) -> void static
+less.pg.PgInsert CLASS T
+less.pg.PgInsert#and(Getter<T, V>) -> Condition<V> V
+less.pg.PgInsert#doNothing() -> PgInsert<T>
+less.pg.PgInsert#doUpdate(Getter<T, ?>[]) -> PgInsert<T>
+less.pg.PgInsert#ifChanged() -> PgInsert<T>
+less.pg.PgInsert#ifNewer(Getter<T, ? extends Number>) -> PgInsert<T>
+less.pg.PgInsert#increment(Getter<T, ? extends Number>) -> PgInsert<T>
+less.pg.PgInsert#increment(Getter<T, N>, N) -> PgInsert<T> N extends Number
+less.pg.PgInsert#insertArrays() -> SqlDialect.Unnest
+less.pg.PgInsert#onConflict(Getter<T, ?>[]) -> PgInsert<T>
+less.pg.PgInsert#returning() -> List<T>
+less.pg.PgInsert#suffix(InsertContext, boolean) -> String
+less.pg.PgInsert#unnest() -> PgInsert<T>
+less.pg.PgInsert#values(List<T>) -> PgInsert<T>
+less.pg.PgInsert#values(T) -> PgInsert<T>
+less.pg.PgInsert#where(Getter<T, V>) -> Condition<V> V
+less.pg.PgInsert.Condition CLASS V
+less.pg.PgInsert.Condition#eq(V) -> PgInsert<T>
+less.pg.PgInsert.Condition#eqExcluded() -> PgInsert<T>
+less.pg.PgInsert.Condition#ge(V) -> PgInsert<T>
+less.pg.PgInsert.Condition#gt(V) -> PgInsert<T>
+less.pg.PgInsert.Condition#isNotNull() -> PgInsert<T>
+less.pg.PgInsert.Condition#isNull() -> PgInsert<T>
+less.pg.PgInsert.Condition#le(V) -> PgInsert<T>
+less.pg.PgInsert.Condition#lt(V) -> PgInsert<T>
+less.pg.PgInsert.Condition#ne(V) -> PgInsert<T>
+less.pg.PgJson CLASS
+less.pg.PgJson#<init>(JsonCodec) -> constructor
+less.pg.PgJson#argument(Column, Path<?, ?>, Object) -> String
+less.pg.PgJson#array(Getter<T, E[]>) -> ArrayField<T, E> T,E
+less.pg.PgJson#decode(Path<?, V>, String) -> V V
+less.pg.PgJson#document(Getter<T, V>) -> JsonPath<T, V> T,V
+less.pg.PgJson#json(Getter<T, V>) -> JsonPath<T, V> static T,V
+less.pg.PgJson#jsonb(Getter<T, V>) -> JsonPath<T, V> static T,V
+less.pg.PgJson#parameter(Column, Object) -> String
+less.pg.PgJson#patch(Column, List<Change>) -> Patch
+less.pg.PgJson#project(Column, Path<?, ?>) -> String
+less.pg.PgJson#read(Column, Path<?, ?>) -> String
+less.pg.PgJson#register(Configuration, Class<?>[]) -> void
+less.pg.PgJson#test(Column, Predicate<?>) -> String
+less.pg.PgJson#unquotedProjection() -> boolean
+less.pg.PgMapper INTERFACE T,ID
+less.pg.PgMapper#columnDialect() -> PgJson
+less.pg.PgMapper#insertInto(Getter<T, ?>[]) -> PgInsert<T>
+less.pg.PgMapper#lessReturning(Sql) -> List<T>
+less.pg.PgMapper#sqlDialect() -> SqlDialect
+less.plugin.SqlObserver CLASS
+less.plugin.SqlObserver#<init>(Consumer<Measurement>) -> constructor
+less.plugin.SqlObserver#intercept(Invocation) -> Object
+less.plugin.SqlObserver.Measurement RECORD
+less.plugin.SqlObserver.Measurement#method() -> String
+less.plugin.SqlObserver.Measurement#nanos() -> long
+less.plugin.SqlObserver.Measurement#parameters() -> int
+less.plugin.SqlObserver.Measurement#rows() -> int
+less.plugin.SqlObserver.Measurement#success() -> boolean

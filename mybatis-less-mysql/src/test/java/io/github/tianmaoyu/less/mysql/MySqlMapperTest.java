@@ -649,6 +649,8 @@ class MySqlMapperTest {
             assertEquals(44, m.findById(4L).orElseThrow().rank.intValue());
             assertEquals(55, m.findById(5L).orElseThrow().rank.intValue());
 
+            assertEquals(0, m.update(changes).set(OrderRow::getKey).ifChanged().execute());
+            assertEquals(1, m.update().set(OrderRow::getRank, 21).where(OrderRow::getId).eq(2L).ifChanged().execute());
             var locked = m.select().where(OrderRow::getId).eq(2L).forUpdate().skipLocked();
             assertTrue(locked.one().isPresent());
             assertTrue(locked.one().isPresent());

@@ -6,16 +6,18 @@ import java.util.*;
 public final class PgInsert<T> extends Insert<T> {
     private static final String TARGET = "_less_target";
     private enum Action { NOTHING, UPDATE }
+    private enum Source { EXCLUDED }
+    private record Increment<T>(Getter<T, ? extends Number> field, Number amount) {}
     private record Filter<T>(Getter<T, ?> field, String op, Object value) {}
 
     private final PgMapper<T, ?> mapper;
     private final List<Getter<T, ?>> target = new ArrayList<>();
     private final List<Getter<T, ?>> updates = new ArrayList<>();
-    private final List<Getter<T, ? extends Number>> increments = new ArrayList<>();
+    private final List<Increment<T>> increments = new ArrayList<>();
     private final List<Filter<T>> filters = new ArrayList<>();
     private Action action;
-    private Getter<T, ? extends Number> version;
-    private boolean newer, changed;
+    private Getter<T, ? extends Number> newer;
+    private boolean changed;
     private Condition<?> pending;
 
     PgInsert(PgMapper<T, ?> mapper, Getter<T, ?>[] fields) {
@@ -56,21 +58,22 @@ public final class PgInsert<T> extends Insert<T> {
     /** Add each incoming amount to the stored value in the conflict branch. */
     public PgInsert<T> increment(Getter<T, ? extends Number> field) {
         requireUpdate();
-        increments.add(Objects.requireNonNull(field));
+        increments.add(new Increment<>(Objects.requireNonNull(field), null));
         return this;
     }
 
-    /** Match the supplied optimistic version and increment the stored version. */
-    public PgInsert<T> version(Getter<T, ? extends Number> field) { return version(field, false); }
-
-    /** Accept a strictly newer incoming version and store it alongside the business fields. */
-    public PgInsert<T> ifNewer(Getter<T, ? extends Number> field) { return version(field, true); }
-
-    private PgInsert<T> version(Getter<T, ? extends Number> field, boolean incoming) {
+    /** Add a bound constant instead of the proposed row's value. */
+    public <N extends Number> PgInsert<T> increment(Getter<T, N> field, N amount) {
         requireUpdate();
-        if (version != null) throw new IllegalArgumentException("Only one version check is supported");
-        version = Objects.requireNonNull(field);
-        newer = incoming;
+        increments.add(new Increment<>(Objects.requireNonNull(field), Objects.requireNonNull(amount)));
+        return this;
+    }
+
+    /** Accept a strictly newer incoming value and store it alongside the business fields. */
+    public PgInsert<T> ifNewer(Getter<T, ? extends Number> field) {
+        requireUpdate();
+        if (newer != null) throw new IllegalArgumentException("Only one freshness check is supported");
+        newer = Objects.requireNonNull(field);
         return this;
     }
 
@@ -93,6 +96,8 @@ public final class PgInsert<T> extends Insert<T> {
             pending = null;
             return PgInsert.this;
         }
+        /** Compare the stored column to the same column of this EXCLUDED row. */
+        public PgInsert<T> eqExcluded() { return compare(" = ", Source.EXCLUDED); }
         public PgInsert<T> eq(V value) { return compare(" = ", Objects.requireNonNull(value)); }
         public PgInsert<T> ne(V value) { return compare(" <> ", Objects.requireNonNull(value)); }
         public PgInsert<T> gt(V value) { return compare(" > ", Objects.requireNonNull(value)); }
@@ -124,37 +129,57 @@ public final class PgInsert<T> extends Insert<T> {
         Set<String> assigned = new HashSet<>(keys);
         StringJoiner set = new StringJoiner(", ");
         StringJoiner guards = new StringJoiner(" AND ", " WHERE ", "").setEmptyValue("");
-        StringJoiner differences = new StringJoiner(" OR ", "(", ")");
+        StringJoiner differences = new StringJoiner(" OR ", "(", ")").setEmptyValue("");
         for (var field : updates) {
             String col = context.column(field, true);
             claim(assigned, col);
             set.add(col + " = EXCLUDED." + col);
             if (changed) differences.add(PgDialect.INSTANCE.changed(TARGET + "." + col, "EXCLUDED." + col));
         }
-        for (var field : increments) {
+        Set<String> compared = new HashSet<>();
+        for (var filter : filters) {
+            String col = context.name(filter.field);
+            String rhs;
+            if (filter.value == Source.EXCLUDED) {
+                context.column(filter.field, false);
+                context.requireValues(filter.field, Objects::nonNull);
+                compared.add(col);
+                rhs = "EXCLUDED." + col;
+            } else {
+                rhs = filter.value == null ? "" : context.parameter(filter.field, filter.value);
+            }
+            guards.add(TARGET + "." + col + filter.op + rhs);
+        }
+        for (var add : increments) {
+            var field = add.field;
             String col = context.column(field, true);
             claim(assigned, col);
-            context.requireValues(field, Number.class::isInstance);
             String current = TARGET + "." + col;
-            String sum = current + " + EXCLUDED." + col;
+            String rhs;
+            if (add.amount == null) {
+                context.requireValues(field, Number.class::isInstance);
+                rhs = "EXCLUDED." + col;
+            } else {
+                rhs = context.parameter(field, add.amount);
+            }
+            String sum = current + " + " + rhs;
             guards.add(current + " IS NOT NULL");
             set.add(col + " = " + sum);
-            if (changed) differences.add(PgDialect.INSTANCE.changed(current, sum));
+            // An explicitly incremented comparison token must not defeat ifChanged().
+            if (changed && (add.amount == null || !compared.contains(col)))
+                differences.add(PgDialect.INSTANCE.changed(current, sum));
         }
-        for (var filter : filters) {
-            String rhs = filter.value == null ? "" : context.parameter(filter.field, filter.value);
-            guards.add(TARGET + "." + context.name(filter.field) + filter.op + rhs);
-        }
-        if (version != null) {
-            String col = context.column(version, true);
+        if (newer != null) {
+            String col = context.column(newer, true);
             claim(assigned, col);
-            context.requireValues(version, v -> v instanceof Integer || v instanceof Long);
-            String current = TARGET + "." + col;
-            guards.add(current + (newer ? " < " : " = ") + "EXCLUDED." + col);
-            set.add(col + " = " + (newer ? "EXCLUDED." + col : current + " + 1"));
+            if (compared.contains(col)) throw new IllegalArgumentException("Conflicting comparisons for " + col);
+            context.requireValues(newer, v -> v instanceof Integer || v instanceof Long);
+            guards.add(TARGET + "." + col + " < EXCLUDED." + col);
+            set.add(col + " = EXCLUDED." + col);
+        } else if (changed) {
+            if (differences.length() == 0) throw new IllegalStateException("ifChanged needs a business assignment");
+            guards.add(differences.toString());
         }
-        // A newer source revision is itself a change. Persist it to exclude late, older events.
-        if (changed && !newer) guards.add(differences.toString());
         context.updateBindings().forEach((name, binding) -> {
             claim(assigned, name);
             set.add(name + " = " + binding);

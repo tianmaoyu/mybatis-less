@@ -25,7 +25,7 @@ public abstract sealed class Write<T, S extends Write<T, S>> extends Where<T, S>
 
     /** Refuse unbounded writes before execution, even outside an explicit transaction. */
     public final Optional<T> returningOne() {
-        if (!singleKey()) throw new IllegalStateException("returningOne requires a primary-key equality or byId");
+        if (!singleKey()) throw new IllegalStateException("returningOne requires a top-level primary-key equality without OR");
         List<T> rows = returning();
         if (rows.size() > 1) throw new IllegalStateException("Mapped primary key is not unique");
         return rows.stream().findFirst();

@@ -27,9 +27,4 @@ public final class BatchUpdate<T> extends BatchUpdateFrom<T, T> {
     }
 
     private <V> void match(Getter<T, V> field) { on(field, field); }
-
-    public <V extends Number> BatchUpdate<T> version(Getter<T, V> field) {
-        version(field, field);
-        return this;
-    }
 }

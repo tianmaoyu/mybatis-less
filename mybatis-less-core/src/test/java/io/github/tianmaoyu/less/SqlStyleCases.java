@@ -44,11 +44,11 @@ final class SqlStyleCases {
         check(m.select().cursor(start.nextCursor(), 2).records().get(0).id == 13L, "cursor next");
         check(m.select().where(Stock::getId).eq(12L).forUpdate().one().isPresent(), "lock");
 
-        check(m.update().set(Stock::getAvailableQty).plus(2).byId(11L).execute() == 1, "arithmetic");
-        check(m.update().set(Stock::getFrozenQty).to(Stock::getAvailableQty).byId(11L).execute() == 1, "copy");
-        check(m.update().set(Stock::getAvailableQty).minus(2).byId(11L).execute() == 1, "minus");
+        check(m.update().set(Stock::getAvailableQty).plus(2).where(Stock::getId).eq(11L).execute() == 1, "arithmetic");
+        check(m.update().set(Stock::getFrozenQty).to(Stock::getAvailableQty).where(Stock::getId).eq(11L).execute() == 1, "copy");
+        check(m.update().set(Stock::getAvailableQty).minus(2).where(Stock::getId).eq(11L).execute() == 1, "minus");
         check(m.findById(11L).orElseThrow().frozenQty == 12, "copy source value");
-        check(m.update().setNull(Stock::getNote).byId(11L).execute() == 1, "nullable projection");
+        check(m.update().setNull(Stock::getNote).where(Stock::getId).eq(11L).execute() == 1, "nullable projection");
         check(m.select(Stock::getNote).where(Stock::getId).eq(11L).values().get(0) == null, "null scalar");
         a.id = null;
         c.id = null;

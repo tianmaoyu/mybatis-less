@@ -6,7 +6,7 @@ import java.util.function.Function;
 
 public abstract class Where<T, S extends Where<T, S>> {
     final Model model;
-    private Object key;
+    private Step<?> pending;
     private boolean optional;
     private boolean keyEquality, hasOr;
     final SqlDialect statements;
@@ -19,16 +19,13 @@ public abstract class Where<T, S extends Where<T, S>> {
         this.statements = statements;
     }
 
-    final boolean singleKey() { return key != null || (keyEquality && !hasOr); }
+    final boolean singleKey() { return keyEquality && !hasOr; }
 
     @SuppressWarnings("unchecked")
     final S self() { return (S) this; }
 
-    final S key(Object id) {
-        if (key != null) throw new IllegalStateException("Duplicate byId");
-        model.id.check(Objects.requireNonNull(id, "Missing id"));
-        key = id;
-        return self();
+    private void checkComplete() {
+        if (pending != null) throw new IllegalStateException("Missing comparison for " + pending.col.name());
     }
 
     private S append(String connector, Function<Sql.Bind, String> term) {
@@ -78,6 +75,7 @@ public abstract class Where<T, S extends Where<T, S>> {
         Where<T, Group<T>> nested = child;
         nested.optional = skipMissing;
         callback.accept(child);
+        nested.checkComplete();
         var snapshot = List.copyOf(nested.parts);
         return snapshot.isEmpty() ? self() : append(connector, b -> "(" + render(snapshot, b) + ")");
     }
@@ -94,14 +92,12 @@ public abstract class Where<T, S extends Where<T, S>> {
 
     /** Group user predicates so OR never escapes the mandatory key and row guards. */
     final String additionalFilter(Sql.Bind b) {
+        checkComplete();
         return parts.isEmpty() ? "" : " AND (" + render(parts, b) + ")";
     }
 
     final String filter(Sql.Bind b, boolean required) {
-        if (key != null) {
-            String prefix = " WHERE " + dialect.column(model.id.name()) + " = " + b.add(key);
-            return prefix + additionalFilter(b);
-        }
+        checkComplete();
         if (parts.isEmpty() && required) throw new IllegalStateException("Refusing write without WHERE");
         // UPDATE may append mandatory JSON path guards or an ifChanged check after this clause.
         if (required && hasOr) return " WHERE (" + render(parts, b) + ")";
@@ -114,9 +110,22 @@ public abstract class Where<T, S extends Where<T, S>> {
         private final ColumnDialect.Path<T, V> path;
         Step(String connector, Model.Col col) { this(connector, col, null); }
         private Step(String connector, Model.Col col, ColumnDialect.Path<T, V> path) {
+            checkComplete();
+            pending = this;
             this.connector = connector;
             this.col = col;
             this.path = path;
+        }
+
+        final S complete() {
+            if (pending != this) throw new IllegalStateException("Comparison already completed");
+            pending = null;
+            return self();
+        }
+
+        private S addTerm(Function<Sql.Bind, String> term) {
+            complete();
+            return append(connector, term);
         }
 
         private String left(Sql.Bind b) { return path == null ? dialect.column(col.name()) : dialect.read(b.column(col), path); }
@@ -138,10 +147,11 @@ public abstract class Where<T, S extends Where<T, S>> {
             return optional && (value == null || value instanceof String text && text.isBlank());
         }
         private S compare(String op, V value) {
-            if (missing(value)) return self();
+            if (missing(value)) return complete();
             check(value);
+            S result = addTerm(b -> left(b) + op + argument(b, value));
             if (path == null && col == model.id && op.equals(" = ")) keyEquality = true;
-            return append(connector, b -> left(b) + op + argument(b, value));
+            return result;
         }
         public S eq(V value) { return compare(" = ", value); }
         public S ne(V value) { return compare(" <> ", value); }
@@ -149,35 +159,35 @@ public abstract class Where<T, S extends Where<T, S>> {
         public S ge(V value) { return compare(" >= ", value); }
         public S lt(V value) { return compare(" < ", value); }
         public S le(V value) { return compare(" <= ", value); }
-        public S eqIfPresent(V value) { return value == null ? self() : eq(value); }
-        public S isNull() { return append(connector, b -> left(b) + " IS NULL"); }
-        public S isNotNull() { return append(connector, b -> left(b) + " IS NOT NULL"); }
+        public S eqIfPresent(V value) { return value == null ? complete() : eq(value); }
+        public S isNull() { return addTerm(b -> left(b) + " IS NULL"); }
+        public S isNotNull() { return addTerm(b -> left(b) + " IS NOT NULL"); }
         public S like(V pattern) {
-            if (missing(pattern)) return self();
+            if (missing(pattern)) return complete();
             if (!(pattern instanceof String)) throw new IllegalArgumentException("Expected string pattern");
             return compare(" LIKE ", pattern);
         }
         public S ilike(V pattern) {
-            if (missing(pattern)) return self();
+            if (missing(pattern)) return complete();
             if (!(pattern instanceof String)) throw new IllegalArgumentException("Expected string pattern");
             return compare(statements.ilike(), pattern);
         }
         public S between(V from, V to) {
-            if (missing(from) || missing(to)) return self();
+            if (missing(from) || missing(to)) return complete();
             check(from);
             check(to);
-            return append(connector, b -> left(b) + " BETWEEN " + argument(b, from) + " AND " + argument(b, to));
+            return addTerm(b -> left(b) + " BETWEEN " + argument(b, from) + " AND " + argument(b, to));
         }
         public S in(Collection<? extends V> values) {
-            if (optional && values == null) return self();
+            if (optional && values == null) return complete();
             List<V> copy = List.copyOf(values);
-            return append(connector, b -> membership(b, copy));
+            return addTerm(b -> membership(b, copy));
         }
         public S notIn(Collection<? extends V> values) {
-            if (optional && values == null) return self();
+            if (optional && values == null) return complete();
             List<V> copy = List.copyOf(values);
             if (copy.isEmpty()) throw new IllegalArgumentException("Empty NOT IN could match every row");
-            return append(connector, b -> "NOT (" + membership(b, copy) + ")");
+            return addTerm(b -> "NOT (" + membership(b, copy) + ")");
         }
     }
 }

@@ -70,7 +70,7 @@ class PgArraysTest {
             assertEquals(1, query.count());
             assertEquals(1, m.select().array(Item::getTags).containsAll(List.of("B", "A")).count());
             assertEquals(1, m.select().array(Item::getTags).isEmpty().count());
-            assertEquals(1, m.update().set(Item::getTags, new String[]{"X"}).byId(4L).execute());
+            assertEquals(1, m.update().set(Item::getTags, new String[]{"X"}).where(Item::getId).eq(4L).execute());
             assertArrayEquals(new String[]{"X"}, m.findById(4L).orElseThrow().tags);
             session.rollback();
             assertEquals(3, m.select().count());
@@ -80,26 +80,26 @@ class PgArraysTest {
     @Test void nativeArrayMutationsSkipNullMissingAndOutOfBounds() throws Exception {
         try (var session = fixture()) {
             var m = session.getMapper(Items.class);
-            assertEquals(0, m.update().array(Item::getTags).appendIfAbsent("A").byId(1L).execute());
-            assertEquals(0, m.update().array(Item::getZones).remove(20L).byId(1L).execute());
-            assertEquals(0, m.update().array(Item::getTags).removeAt(4).byId(1L).execute());
+            assertEquals(0, m.update().array(Item::getTags).appendIfAbsent("A").where(Item::getId).eq(1L).execute());
+            assertEquals(0, m.update().array(Item::getZones).remove(20L).where(Item::getId).eq(1L).execute());
+            assertEquals(0, m.update().array(Item::getTags).removeAt(4).where(Item::getId).eq(1L).execute());
             assertNull(m.findById(1L).orElseThrow().updateTime);
             var row = m.update().array(Item::getTags).removeAt(0)
                     .array(Item::getZones).prepend(6L).array(Item::getBins).appendAll(List.of(3,4))
-                    .byId(1L).ifChanged().returningOne().orElseThrow();
+                    .where(Item::getId).eq(1L).ifChanged().returningOne().orElseThrow();
             assertArrayEquals(new String[]{"B", "A", null}, row.tags);
             assertArrayEquals(new Long[]{6L,7L,8L}, row.zones);
             assertArrayEquals(new Integer[]{1,2,3,4}, row.bins);
             assertEquals(12L, row.updateId.longValue());
-            assertEquals(1, m.update().array(Item::getTags).remove("A").byId(1L).execute());
+            assertEquals(1, m.update().array(Item::getTags).remove("A").where(Item::getId).eq(1L).execute());
             assertArrayEquals(new String[]{"B", null}, m.findById(1L).orElseThrow().tags);
             assertEquals(1, m.update().array(Item::getTags).appendIfAbsent("B").where(Item::getId).ge(1L).execute());
-            assertEquals(1, m.update().array(Item::getTags).append("C").byId(2L).execute());
+            assertEquals(1, m.update().array(Item::getTags).append("C").where(Item::getId).eq(2L).execute());
             assertArrayEquals(new String[]{"B", "C"}, m.findById(2L).orElseThrow().tags);
             assertNull(m.findById(3L).orElseThrow().updateId);
             assertThrows(IllegalArgumentException.class, () -> m.update().array(Item::getTags).removeAt(-1));
             assertThrows(IllegalArgumentException.class, () -> m.update().array(Item::getTags).append("A")
-                    .array(Item::getTags).remove("B").byId(1L).preview());
+                    .array(Item::getTags).remove("B").where(Item::getId).eq(1L).preview());
             assertThrows(IllegalStateException.class, () -> m.update().array(Item::getTags).append("A").execute());
         }
     }

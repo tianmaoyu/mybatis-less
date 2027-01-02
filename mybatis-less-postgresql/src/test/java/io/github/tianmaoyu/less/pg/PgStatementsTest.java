@@ -112,7 +112,8 @@ class PgStatementsTest {
             var rows = List.of(job(1, "Box", 1, 0, 0), job(2, "BOX-2", 1, 7, 1),
                     job(3, "box", 2, 1, 0), job(4, null, 2, 0, 0));
             var write = m.insertInto().values(rows).onConflict(Job::getId)
-                    .doUpdate(Job::getCode).increment(Job::getQty).version(Job::getRevision).ifChanged();
+                    .doUpdate(Job::getCode).increment(Job::getQty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eqExcluded().ifChanged();
             assertEquals(1, write.execute());
             assertEquals(0, write.execute());
             for (long id : List.of(1L, 2L, 4L)) {
@@ -126,6 +127,19 @@ class PgStatementsTest {
             assertEquals(1, saved.revision.intValue());
             assertEquals(1, m.insertInto().values(job(4, "D", 2, 4, 0)).onConflict(Job::getId)
                     .doUpdate(Job::getCode).where(Job::getCode).isNull().ifChanged().execute());
+        }
+    }
+
+    @Test void upsertComparisonAloneDoesNotAdvanceRevision() throws Exception {
+        try (SqlSession session = fixture()) {
+            Jobs m = session.getMapper(Jobs.class);
+            var write = m.insertInto().onConflict(Job::getId).doUpdate(Job::getQty)
+                    .where(Job::getRevision).eqExcluded();
+            assertEquals(1, write.values(job(1, "Box", 1, 9, 0)).execute());
+            assertEquals(0, write.values(job(1, "Box", 1, 10, 1)).execute());
+            var row = m.findById(1L).orElseThrow();
+            assertEquals(9, row.qty.intValue());
+            assertEquals(0, row.revision.intValue());
         }
     }
 
@@ -151,19 +165,22 @@ class PgStatementsTest {
             var a = job(10, "Box", 1, 1, 0);
             var b = job(11, "BOX-2", 1, 1, 0);
             var write = m.insertInto().onConflict(Job::getWarehouse, Job::getCode)
-                    .doUpdate().increment(Job::getQty).version(Job::getRevision);
+                    .doUpdate().increment(Job::getQty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eqExcluded();
             assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "Box", 1, 1, 0))).execute());
             assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "C", 1, null, 0))).execute());
             assertThrows(IllegalArgumentException.class, () -> write.values(List.of(a, b, job(12, "C", 1, 1, null))).execute());
             assertNull(m.findById(1L).orElseThrow().updateTime);
-            assertThrows(IllegalArgumentException.class, () -> write.ifNewer(Job::getRevision));
+            assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(a).onConflict(Job::getId)
+                    .doUpdate(Job::getQty).increment(Job::getRevision, 1).ifNewer(Job::getRevision).preview());
             assertThrows(IllegalStateException.class, () -> m.insertInto().onConflict(Job::getId).doNothing().ifChanged());
             assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(a).onConflict(Job::getId)
                     .doUpdate(Job::getQty).increment(Job::getQty).preview());
             assertThrows(IllegalArgumentException.class, () -> m.insertInto().values(a).onConflict(Job::getWarehouse)
                     .doUpdate().increment(Job::getWarehouse).preview());
             assertThrows(IllegalArgumentException.class, () -> m.insertInto(Job::getId, Job::getQty).values(a)
-                    .onConflict(Job::getId).doUpdate(Job::getQty).version(Job::getRevision).preview());
+                    .onConflict(Job::getId).doUpdate(Job::getQty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eqExcluded().preview());
             var unfinished = m.insertInto().values(a).onConflict(Job::getId).doUpdate(Job::getQty);
             unfinished.where(Job::getCode);
             assertThrows(IllegalStateException.class, unfinished::execute);
@@ -174,9 +191,9 @@ class PgStatementsTest {
     @Test void returningAndChangeDetection() throws Exception {
         try (SqlSession session = fixture()) {
             Jobs m = session.getMapper(Jobs.class);
-            assertEquals(0, m.update().set(Job::getCode, "Box").byId(1L).ifChanged().execute());
+            assertEquals(0, m.update().set(Job::getCode, "Box").where(Job::getId).eq(1L).ifChanged().execute());
             assertNull(m.findById(1L).orElseThrow().updateTime);
-            assertTrue(m.update().setNull(Job::getCode).byId(4L).ifChanged().returning().isEmpty());
+            assertTrue(m.update().setNull(Job::getCode).where(Job::getId).eq(4L).ifChanged().returning().isEmpty());
             Job saved = m.update().set(Job::getQty).minus(3).where(Job::getId).eq(1L)
                     .and(Job::getQty).ge(3).ifChanged().returningOne().orElseThrow();
             assertEquals(5, saved.qty.intValue());
@@ -184,8 +201,8 @@ class PgStatementsTest {
             assertNotNull(saved.updateTime);
             assertEquals(5, m.findById(1L).orElseThrow().qty.intValue());
             assertEquals(List.of(4L), m.update().set(Job::getCode, "New").set(Job::getQty, 4)
-                    .byId(4L).ifChanged().returning(Job::getId));
-            assertEquals(Collections.singletonList(null), m.update().setNull(Job::getCode).byId(4L)
+                    .where(Job::getId).eq(4L).ifChanged().returning(Job::getId));
+            assertEquals(Collections.singletonList(null), m.update().setNull(Job::getCode).where(Job::getId).eq(4L)
                     .ifChanged().returning(Job::getCode));
             assertThrows(IllegalStateException.class, () -> m.update().setNull(Job::getCode).returning());
             assertThrows(IllegalStateException.class, () -> m.delete().where(Job::getId).eq(1L)
@@ -269,8 +286,9 @@ class PgStatementsTest {
             Jobs m = session.getMapper(Jobs.class);
             var input = List.of(new Line(1,"Box",3,0), new Line(1,"BOX-2",2,1), new Line(2,"box",20,0));
             var batch = m.updateFrom(input).on(Job::getWarehouse, Line::warehouse).on(Job::getCode, Line::code)
-                    .decrementIfEnough(Job::getQty, Line::qty).version(Job::getRevision, Line::version)
-                    .where(Job::getWarehouse).eq(1).or(Job::getWarehouse).eq(2);
+                    .decrementIfEnough(Job::getQty, Line::qty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eq(Line::version)
+                    .and(Job::getWarehouse).eq(1).or(Job::getWarehouse).eq(2);
             assertEquals(2, batch.preview().size());
             assertTrue(batch.preview().get(0).sql().contains("FROM (VALUES"));
             assertFalse(batch.preview().get(0).sql().contains("CASE"));
@@ -298,16 +316,17 @@ class PgStatementsTest {
             var rows = List.of(new Line(1,"Box",2,0), new Line(1,"BOX-2",3,0), new Line(2,"box",1,0));
             var update = m.updateFrom(rows).unnest()
                     .on(Job::getWarehouse, Line::warehouse).on(Job::getCode, Line::code)
-                    .decrementIfEnough(Job::getQty, Line::qty).version(Job::getRevision, Line::version)
-                    .where(Job::getWarehouse).ge(1);
+                    .decrementIfEnough(Job::getQty, Line::qty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eq(Line::version)
+                    .and(Job::getWarehouse).ge(1);
             var preview = update.preview();
             assertEquals(2, preview.size());
             assertEquals(preview.get(0).sql(), preview.get(1).sql());
             assertTrue(preview.get(0).sql().contains("FROM UNNEST(?, ?, ?, ?)"));
             assertFalse(preview.get(0).sql().contains("BOX-2"));
-            assertEquals(7, preview.get(0).parameters().size()); // 2 audit values, 4 arrays, 1 filter
-            assertArrayEquals(new String[]{"Box","BOX-2"}, (String[]) preview.get(0).parameters().get(3));
-            assertArrayEquals(new Integer[]{1}, (Integer[]) preview.get(1).parameters().get(4));
+            assertEquals(8, preview.get(0).parameters().size()); // 1 increment, 2 audit values, 4 arrays, 1 filter
+            assertArrayEquals(new String[]{"Box","BOX-2"}, (String[]) preview.get(0).parameters().get(4));
+            assertArrayEquals(new Integer[]{1}, (Integer[]) preview.get(1).parameters().get(5));
             assertEquals(3, update.executeOrThrow());
             var first = m.findById(1L).orElseThrow();
             var last = m.findById(3L).orElseThrow();

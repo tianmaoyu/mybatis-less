@@ -8,7 +8,7 @@ import java.util.function.Function;
 /** Applies per-row values from R to a single table T, matched by its primary key. */
 public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>> permits BatchUpdate {
     private enum Op {
-        SET, ADD, SUBTRACT, GUARDED_SUBTRACT, VERSION,
+        SET, ADD, SUBTRACT, GUARDED_SUBTRACT,
         EQ(" = "), NE(" <> "), GT(" > "), GE(" >= "), LT(" < "), LE(" <= ");
 
         final String comparison;
@@ -21,6 +21,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     private final LessMapper<T, ?> mapper;
     private final List<R> rows;
     private final Map<Model.Col, Function<R, ?>> keys = new LinkedHashMap<>();
+    private final Map<Model.Col, Number> fixedIncrements = new LinkedHashMap<>();
     private boolean implicitKey;
     private SqlDialect.Unnest arrays;
     private final List<Change<R>> changes = new ArrayList<>();
@@ -69,7 +70,9 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
 
         // Row filters are always ANDed with the key and the grouped common predicates.
         private BatchUpdateFrom<T, R> filter(Op op, Function<R, V> read) {
-            changes.add(new Change<>(column, op, Objects.requireNonNull(read)));
+            Objects.requireNonNull(read);
+            complete();
+            changes.add(new Change<>(column, op, read));
             return BatchUpdateFrom.this;
         }
 
@@ -83,14 +86,19 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         /** Inclusive bounds. Each bound occupies a separate input column in VALUES and UNNEST. */
         public BatchUpdateFrom<T, R> between(Function<R, V> lower, Function<R, V> upper) {
             Objects.requireNonNull(upper);
-            ge(lower);
-            return le(upper);
+            filter(Op.GE, lower);
+            changes.add(new Change<>(column, Op.LE, upper));
+            return BatchUpdateFrom.this;
         }
     }
 
-    private BatchUpdateFrom<T, R> add(Model.Col col, Op op, Function<R, ?> source) {
-        if (col == model.id || changes.stream().anyMatch(c -> c.col == col && !c.op.isFilter()))
+    private void checkAssignment(Model.Col col) {
+        if (col == model.id || fixedIncrements.containsKey(col) || changes.stream().anyMatch(c -> c.col == col && !c.op.isFilter()))
             throw new IllegalArgumentException("Cannot update key or duplicate column: " + col.name());
+    }
+
+    private BatchUpdateFrom<T, R> add(Model.Col col, Op op, Function<R, ?> source) {
+        checkAssignment(col);
         changes.add(new Change<>(col, op, Objects.requireNonNull(source)));
         return this;
     }
@@ -114,10 +122,14 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return add(model.column(target), Op.GUARDED_SUBTRACT, amount);
     }
 
-    public <N extends Number> BatchUpdateFrom<T, R> version(Getter<T, N> target, Function<R, N> expected) {
-        if (changes.stream().anyMatch(c -> c.op == Op.VERSION))
-            throw new IllegalArgumentException("Only one version field is supported");
-        return add(model.column(target), Op.VERSION, expected);
+    /** A fixed increment is bound once per statement, including VALUES and UNNEST. */
+    public BatchUpdateFrom<T, R> increment(Getter<T, ? extends Number> target, Number amount) {
+        var col = model.column(target);
+        checkAssignment(col);
+        col.check(amount);
+        if (!positive(amount)) throw new IllegalArgumentException("Expected positive increment for " + col.name());
+        fixedIncrements.put(col, amount);
+        return this;
     }
 
     private static boolean positive(Object n) {
@@ -148,9 +160,6 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 c.col.check(v);
                 if (c.op.isFilter()) {
                     if (v == null) throw new IllegalArgumentException("Missing row filter value for " + c.col.name());
-                } else if (c.op == Op.VERSION) {
-                    if (!(v instanceof Integer || v instanceof Long))
-                        throw new IllegalArgumentException("Expected non-null Integer or Long version");
                 } else if (c.op != Op.SET && !positive(v)) {
                     throw new IllegalArgumentException("Expected positive integer or decimal for " + c.col.name());
                 }
@@ -180,7 +189,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     private long run(boolean strict, java.util.function.ToIntFunction<Sql> sink) {
         if (rows.isEmpty()) return 0;
         if (keys.isEmpty()) throw new IllegalStateException("Missing ON for updateFrom");
-        if (changes.stream().allMatch(c -> c.op.isFilter())) throw new IllegalStateException("No columns to update");
+        if (fixedIncrements.isEmpty() && changes.stream().allMatch(c -> c.op.isFilter())) throw new IllegalStateException("No columns to update");
         var fill = mapper.fillRules().snapshot(model);
         for (var c : changes) {
             if (c.op.isFilter()) continue;
@@ -189,11 +198,20 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         }
         List<Row> data = snapshot();
         Sql.Bind fixed = new Sql.Bind();
-        String scope = additionalFilter(fixed);
-        StringBuilder audit = new StringBuilder();
+        StringBuilder scope = new StringBuilder(additionalFilter(fixed));
+        StringJoiner fixedSet = new StringJoiner(", ");
+        for (var entry : fixedIncrements.entrySet()) {
+            var col = entry.getKey();
+            if (keys.containsKey(col)) throw new IllegalArgumentException("Cannot modify match key " + col.name());
+            fill.checkEditable(col);
+            String name = dialect.column(col.name());
+            fixedSet.add(name + " = " + name + " + " + fixed.add(entry.getValue()));
+            scope.append(" AND ").append(name).append(" IS NOT NULL");
+        }
+        String guards = scope.toString();
         fill.updateValues().forEach((c, v) -> {
             if (keys.containsKey(c)) throw new IllegalArgumentException("Auto-filled match key: " + c.name());
-            audit.append(", ").append(dialect.column(c.name())).append(" = ").append(fixed.add(v));
+            fixedSet.add(dialect.column(c.name()) + " = " + fixed.add(v));
         });
         var strategy = statements.valuesStrategy();
         int fixedCount = fixed.size();
@@ -206,7 +224,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
         }
         return Batches.chunks(mapper, data, perRow, fixedCount, chunk -> {
-            Sql sql = render(chunk, fixed.copy(), scope, audit.toString(), strategy);
+            Sql sql = render(chunk, fixed.copy(), guards, fixedSet.toString(), strategy);
             int count = sink.applyAsInt(sql);
             if (strict && count >= 0 && count != chunk.size())
                 throw new BatchCountMismatchException(chunk.size(), count);
@@ -264,7 +282,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return new Source(strategy.from(tuples.toString(), alias, aliases), match.toString(), operands);
     }
 
-    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String audit, SqlDialect.Values strategy) {
+    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String fixedSet, SqlDialect.Values strategy) {
         Source source = strategy == null && arrays == null ? null : values(chunk, b, strategy);
         StringJoiner set = new StringJoiner(", ");
         StringBuilder guards = new StringBuilder();
@@ -276,10 +294,6 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 case EQ, NE, GT, GE, LT, LE -> guards.append(" AND ").append(name)
                         .append(change.op.comparison).append(operand(source, chunk, i, b, "NULL"));
                 case SET -> set.add(lhs + operand(source, chunk, i, b, name));
-                case VERSION -> {
-                    set.add(lhs + name + " + 1");
-                    guards.append(" AND ").append(name).append(" = ").append(operand(source, chunk, i, b, "NULL"));
-                }
                 case ADD, SUBTRACT, GUARDED_SUBTRACT -> {
                     String sign = change.op == Op.ADD ? " + " : " - ";
                     set.add(lhs + name + sign + operand(source, chunk, i, b, "0"));
@@ -290,6 +304,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 }
             }
         }
+        if (!fixedSet.isEmpty()) set.add(fixedSet);
         String predicate;
         if (source != null) {
             predicate = source.match;
@@ -300,7 +315,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             for (var row : chunk) terms.add(match(row, b));
             predicate = terms.toString();
         }
-        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + audit
+        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set
                 + (source == null ? "" : source.from) + " WHERE " + predicate + scope + guards);
     }
 

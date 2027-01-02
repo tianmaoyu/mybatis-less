@@ -10,8 +10,9 @@ final class ReservationCases {
         return m.updateBatchById(details, Detail::stockId)
                 .decrementIfEnough(Stock::getAvailableQty, Detail::qty)
                 .increment(Stock::getFrozenQty, Detail::qty)
-                .version(Stock::getRevision, Detail::revision)
-                .where(Stock::getWarehouseId).eq(1L);
+                .increment(Stock::getRevision, 1)
+                .where(Stock::getRevision).eq(Detail::revision)
+                .and(Stock::getWarehouseId).eq(1L);
     }
 
     static void invalidInput(StockMapper m) {
@@ -27,6 +28,11 @@ final class ReservationCases {
                 .set(Stock::getFrozenQty, Detail::qty).execute());
         rejects(IllegalArgumentException.class, () -> reserve(m, List.of(a))
                 .set(Stock::getId, Detail::stockId).execute());
+        rejects(IllegalArgumentException.class, () -> reserve(m, List.of(a)).increment(Stock::getRevision, 1));
+        rejects(IllegalArgumentException.class, () -> m.updateFrom(List.of(a)).increment(Stock::getRevision, 1L));
+        var unfinished = reserve(m, List.of(a));
+        unfinished.and(Stock::getId);
+        rejects(IllegalStateException.class, unfinished::execute);
         check(reserve(m, List.of()).executeOrThrow() == 0, "empty batch");
     }
 
@@ -70,12 +76,27 @@ final class ReservationCases {
         // The OR outside the ID list must never widen the mandatory key filter.
         Stock entity = new Stock(1, 1, "new", 9);
         check(m.updateBatchById(List.of(entity)).columns(Stock::getCode)
-                .version(Stock::getRevision).where(Stock::getWarehouseId).eq(1L)
+                .increment(Stock::getRevision, 1).where(Stock::getRevision).eq(Stock::getRevision)
+                .and(Stock::getWarehouseId).eq(1L)
                 .or(Stock::getId).eq(4L).execute() == 1, "entity filter grouping");
         checkRow(m, 4, 50, 0, 0);
         check(m.findById(1L).orElseThrow().code.equals("new"), "old columns API");
         check(m.updateBatchById(List.of(entity)).columns(Stock::getCode)
-                .version(Stock::getRevision).execute() == 0, "stale entity revision");
+                .increment(Stock::getRevision, 1).where(Stock::getRevision).eq(Stock::getRevision).execute() == 0, "stale entity revision");
+        rollback.run();
+
+        check(m.update().set(Stock::getAvailableQty, 9)
+                .where(Stock::getId).eq(1L).and(Stock::getRevision).eq(0).execute() == 1, "compare only");
+        checkRow(m, 1, 9, 0, 0);
+        var guarded = m.update().increment(Stock::getRevision, 1)
+                .where(Stock::getId).eq(1L).and(Stock::getRevision).eq(0);
+        check(guarded.execute() == 1 && guarded.execute() == 0, "single stale revision");
+        checkRow(m, 1, 9, 0, 1);
+        var bump = m.updateFrom(List.of(a, b)).on(Stock::getId, Detail::stockId)
+                .increment(Stock::getRevision, 1).where(Stock::getRevision).eq(Detail::revision);
+        check(bump.execute() == 1 && bump.execute() == 0, "per-row comparison with fixed increment");
+        checkRow(m, 1, 9, 0, 1);
+        checkRow(m, 2, 7, 0, 1);
         rollback.run();
     }
 

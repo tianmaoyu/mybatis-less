@@ -86,8 +86,6 @@ public final class Update<T, ID> extends Write<T, Update<T, ID>> {
         }
     }
 
-    public Update<T, ID> byId(ID id) { return key(id); }
-
     /** Compare business expressions only, before audit fields are added. */
     public Update<T, ID> ifChanged() { ifChanged = true; return this; }
 

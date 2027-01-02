@@ -124,22 +124,22 @@ public final class StockCases {
         check(m.query().where(Stock::getId).in(List.of()).list().isEmpty(), "empty IN");
         rejects(IllegalStateException.class, () -> m.delete().where(Stock::getCode).eqIfPresent(null).execute());
         rejects(IllegalStateException.class, () -> m.update().setNull(Stock::getNote).execute());
-        rejects(IllegalStateException.class, () -> m.update().byId(101L).execute());
-        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 12L).byId(101L).execute());
-        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getUpdateId, -1L).byId(101L).execute());
-        rejects(IllegalArgumentException.class, () -> m.update().setNull(Stock::getUpdateTime).byId(101L).execute());
-        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getDbValue, 12).byId(101L).execute());
+        rejects(IllegalStateException.class, () -> m.update().where(Stock::getId).eq(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 12L).where(Stock::getId).eq(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getUpdateId, -1L).where(Stock::getId).eq(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().setNull(Stock::getUpdateTime).where(Stock::getId).eq(101L).execute());
+        rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getDbValue, 12).where(Stock::getId).eq(101L).execute());
         rejects(IllegalArgumentException.class, () -> m.updateBatchById(rows).columns(Stock::getCreateName).execute());
         rejects(IllegalArgumentException.class, () -> m.updateBatchById(List.of(a, b, a)).columns(Stock::getCode).execute());
-        check(m.update().decrement(Stock::getAvailableQty, 3).byId(101L)
-                .where(Stock::getAvailableQty).ge(3).execute() == 1, "guarded deduction");
+        check(m.update().decrement(Stock::getAvailableQty, 3).where(Stock::getId).eq(101L)
+                .and(Stock::getAvailableQty).ge(3).execute() == 1, "guarded deduction");
         Stock updated = m.findById(101L).orElseThrow();
         check(updated.createId == 77 && updated.createName.equals("User 77") && updated.updateId == 88
                 && updated.updateTime.equals(BASE.plusSeconds(1)), "single update preserves creator");
-        check(m.update().decrement(Stock::getAvailableQty, 3).byId(101L)
-                .where(Stock::getAvailableQty).ge(3).execute() == 0, "prevent overdraft");
-        check(m.update().setNull(Stock::getNote).byId(102L)
-                .where(Stock::getId).eq(102L).or(Stock::getId).eq(103L).execute() == 1, "group byId with OR");
+        check(m.update().decrement(Stock::getAvailableQty, 3).where(Stock::getId).eq(101L)
+                .and(Stock::getAvailableQty).ge(3).execute() == 0, "prevent overdraft");
+        check(m.update().setNull(Stock::getNote).where(Stock::getId).eq(102L)
+                .and(g -> g.where(Stock::getId).eq(102L).or(Stock::getId).eq(103L)).execute() == 1, "group OR under key equality");
         check(m.findById(102L).orElseThrow().note == null, "explicit null");
         a.availableQty = 6;
         b.availableQty = 7;

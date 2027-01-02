@@ -65,8 +65,13 @@ class MapperTest {
         assertThrows(IllegalStateException.class, () -> m.delete().andGroup(g -> g.where(Stock::getCode)
                 .eqIfPresent(null)).execute());
         assertThrows(IllegalStateException.class, () -> m.update().setNull(Stock::getNote).execute());
-        assertThrows(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 0L).byId(1L).execute());
+        assertThrows(IllegalArgumentException.class, () -> m.update().set(Stock::getCreateId, 0L).where(Stock::getId).eq(1L).execute());
         assertThrows(IllegalArgumentException.class, () -> m.query().where(s -> s.getId()).eq(1L));
+        var unfinished = m.update().set(Stock::getCode, "D").where(Stock::getWarehouseId).eq(1L);
+        unfinished.and(Stock::getId);
+        assertThrows(IllegalStateException.class, unfinished::execute);
+        assertThrows(IllegalStateException.class, () -> m.delete().where(Stock::getWarehouseId).eq(1L)
+                .and(g -> g.where(Stock::getId)).execute());
         assertEquals(2, statements.size());
     }
 
@@ -84,7 +89,7 @@ class MapperTest {
         assertThrows(UnsupportedOperationException.class, () -> m.select().distinctOn(Stock::getCode));
         assertThrows(UnsupportedOperationException.class, () -> m.select().forUpdate().nowait());
         assertThrows(UnsupportedOperationException.class, () -> m.select().forUpdate().skipLocked());
-        assertThrows(UnsupportedOperationException.class, () -> m.update().set(Stock::getCode, "M").byId(1L).ifChanged().execute());
+        assertThrows(UnsupportedOperationException.class, () -> m.update().set(Stock::getCode, "M").where(Stock::getId).eq(1L).ifChanged().execute());
         assertThrows(UnsupportedOperationException.class, () -> m.delete().where(Stock::getId).eq(1L).returning());
         assertTrue(m.updateFrom(List.of(1L)).on(Stock::getId, v -> v)
                 .set(Stock::getAvailableQty, v -> 5).preview().get(0).sql().contains("CASE"));

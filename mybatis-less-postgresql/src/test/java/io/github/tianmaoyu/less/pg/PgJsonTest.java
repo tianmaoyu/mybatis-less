@@ -94,16 +94,16 @@ class PgJsonTest {
         assertFalse(sql.sql().contains("color'key"));
         assertFalse(sql.sql().contains("O'Reilly"));
         assertEquals(List.of("color'key", "O'Reilly", "net_weight", BigDecimal.TEN), sql.parameters());
-        var upd = m.update().set(color, "blue").set(status, "PASS").byId(1L);
+        var upd = m.update().set(color, "blue").set(status, "PASS").where(Material::getId).eq(1L);
         assertEquals(1, upd.preview().sql().split("attrs = ", -1).length - 1);
         assertThrows(IllegalArgumentException.class, () -> m.select().where(json(Material::getCode)).eq("A").preview());
         assertThrows(IllegalStateException.class, () -> m.update().set(status, "PASS").preview());
-        assertThrows(IllegalArgumentException.class, () -> m.update().set(color, "A").set(color, "B").byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> m.update().set(color, "A").set(color, "B").where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().set(attrs.get(Attrs::getQuality),
-                new Quality("A", 1)).set(status, "B").byId(1L).preview());
+                new Quality("A", 1)).set(status, "B").where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().setNull(Material::getAttrs).set(status, "B"));
         assertThrows(IllegalArgumentException.class, () -> tags.at(-1));
-        assertThrows(IllegalArgumentException.class, () -> m.update().set(attrs.get(Attrs::getColor), 42).byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> m.update().set(attrs.get(Attrs::getColor), 42).where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> attrs.get((Getter<Attrs, String>) a -> a.getColor()));
     }
 
@@ -140,13 +140,13 @@ class PgJsonTest {
         var doc = PgJson.jsonb(Material::getAttrs);
         var paint = doc.set(Attrs::getColor, "O'Reilly");
         var patch = m.update().patch(paint, doc.get(Attrs::getQuality).set(Quality::status, "READY"),
-                doc.append(Attrs::getTags, "C")).byId(1L).preview();
+                doc.append(Attrs::getTags, "C")).where(Material::getId).eq(1L).preview();
         var block = m.update().jsonb(Material::getAttrs, j -> j
                 .set(Attrs::getColor, "O'Reilly")
                 .get(Attrs::getQuality, q -> q.set(Quality::status, "READY"))
-                .append(Attrs::getTags, "C")).byId(1L).preview();
+                .append(Attrs::getTags, "C")).where(Material::getId).eq(1L).preview();
         var legacy = m.update().set(color, "O'Reilly").set(status, "READY")
-                .set(tags, tags.append("C")).byId(1L).preview();
+                .set(tags, tags.append("C")).where(Material::getId).eq(1L).preview();
         for (var plan : List.of(patch, block)) {
             assertEquals(legacy.sql(), plan.sql());
             assertEquals(legacy.parameters().stream().filter(v -> !(v instanceof LocalDateTime)).toList(),
@@ -155,9 +155,9 @@ class PgJsonTest {
             assertEquals(1, plan.sql().split("attrs = ", -1).length - 1);
         }
         assertThrows(IllegalArgumentException.class, () -> m.update().patch(paint)
-                .jsonb(Material::getAttrs, j -> j.delete(Attrs::getColor)).byId(1L).preview());
+                .jsonb(Material::getAttrs, j -> j.delete(Attrs::getColor)).where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().patch(doc.delete(Attrs::getQuality))
-                .set(status, "READY").byId(1L).preview());
+                .set(status, "READY").where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().setNull(Material::getAttrs).patch(paint));
         assertThrows(IllegalArgumentException.class, () -> m.update().patch());
         assertThrows(IllegalArgumentException.class, () -> m.update().jsonb(Material::getAttrs, j -> {}));
@@ -183,11 +183,11 @@ class PgJsonTest {
             assertEquals(1, m.select().where(tags.isEmpty()).count());
             assertEquals(1, m.select().where(tags.size()).eq(3).count());
             assertEquals(0, m.select().where(tags.containsAll(List.of("A", "Z"))).count());
-            assertEquals(0, m.update().patch(attrs.appendIfAbsent(Attrs::getTags, "A")).byId(1L).execute());
+            assertEquals(0, m.update().patch(attrs.appendIfAbsent(Attrs::getTags, "A")).where(Material::getId).eq(1L).execute());
             assertNull(m.findById(1L).orElseThrow().updateTime);
-            assertEquals(1, m.update().jsonb(Material::getAttrs, j -> j.prepend(Attrs::getTags, "X")).byId(1L).execute());
-            assertEquals(1, m.update().patch(attrs.removeAt(Attrs::getTags, 1)).byId(1L).execute());
-            assertEquals(1, m.update().set(tags, tags.appendAll(List.of("Y", "Z"))).byId(1L).execute());
+            assertEquals(1, m.update().jsonb(Material::getAttrs, j -> j.prepend(Attrs::getTags, "X")).where(Material::getId).eq(1L).execute());
+            assertEquals(1, m.update().patch(attrs.removeAt(Attrs::getTags, 1)).where(Material::getId).eq(1L).execute());
+            assertEquals(1, m.update().set(tags, tags.appendAll(List.of("Y", "Z"))).where(Material::getId).eq(1L).execute());
             assertEquals(List.of("X", "B", "A", "Y", "Z"), m.findById(1L).orElseThrow().attrs.tags);
             assertEquals(1, m.update().patch(attrs.appendIfAbsent(Attrs::getTags, "A"))
                     .where(Material::getId).ge(1L).ifChanged().execute());
@@ -253,9 +253,9 @@ class PgJsonTest {
         assertThrows(IllegalArgumentException.class, () -> attrs.update(Attrs::getSuppliers, s -> s.set(Supplier::name, "x")));
         assertThrows(IllegalArgumentException.class, () -> attrs.update(Attrs::getSuppliers, s -> s.where(Supplier::name).eq("a")));
         assertThrows(IllegalArgumentException.class, () -> m.update().patch(attrs.update(Attrs::getSuppliers,
-                s -> s.set(Supplier::name, "x").set(Supplier::name, "y").where(Supplier::name).eq("a"))).byId(1L).preview());
+                s -> s.set(Supplier::name, "x").set(Supplier::name, "y").where(Supplier::name).eq("a"))).where(Material::getId).eq(1L).preview());
         assertThrows(IllegalArgumentException.class, () -> m.update().patch(attrs.appendAll(Attrs::getTags, List.of("a")))
-                .set(tags.at(0), "b").byId(1L).preview());
+                .set(tags.at(0), "b").where(Material::getId).eq(1L).preview());
     }
 
     @Test void mixedJsonEditsAndQueryCallbackRoundTrip() throws Exception {
@@ -267,7 +267,7 @@ class PgJsonTest {
                     .jsonb(Material::getAttrs, j -> j
                             .increment(Attrs::getNetWeight, BigDecimal.ONE)
                             .get(Attrs::getQuality, q -> q.set(Quality::status, "PASS").increment(Quality::level, 2)))
-                    .byId(1L).ifChanged();
+                    .where(Material::getId).eq(1L).ifChanged();
             assertEquals(1, write.preview().sql().split("attrs = ", -1).length - 1);
             Material saved = write.returningOne().orElseThrow();
             assertEquals("X", saved.code);
@@ -280,16 +280,16 @@ class PgJsonTest {
                     .get(Attrs::getColor).eq("O'Reilly").get(Attrs::getNetWeight).gt(BigDecimal.TEN)
                     .contains(Attrs::getTags, "NEW").exists(Attrs::getQuality)
                     .get(Attrs::getQuality, q -> q.get(Quality::level).ge(3))).count());
-            assertEquals(0, m.update().patch(paint).byId(1L).ifChanged().execute());
-            assertEquals(1, m.update().patch(paint).byId(2L).execute());
+            assertEquals(0, m.update().patch(paint).where(Material::getId).eq(1L).ifChanged().execute());
+            assertEquals(1, m.update().patch(paint).where(Material::getId).eq(2L).execute());
             assertEquals(1, m.update().patch(attrs.decrement(Attrs::getNetWeight, BigDecimal.ONE),
                     attrs.remove(Attrs::getTags, "A")).jsonb(Material::getAttrs, j -> j.setNull(Attrs::getColor))
-                    .byId(1L).execute());
+                    .where(Material::getId).eq(1L).execute());
             var after = m.findById(1L).orElseThrow();
             assertEquals(List.of("B", "NEW"), after.attrs.tags);
             assertEquals(BigDecimal.TEN, after.attrs.netWeight);
             assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.isJsonNull(Attrs::getColor)).count());
-            assertEquals(1, m.update().patch(attrs.delete(Attrs::getColor)).byId(1L).execute());
+            assertEquals(1, m.update().patch(attrs.delete(Attrs::getColor)).where(Material::getId).eq(1L).execute());
             assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.missing(Attrs::getColor)).count());
             session.rollback();
             assertEquals(0, m.select().count());
@@ -334,7 +334,7 @@ class PgJsonTest {
                     .page(1, 1).total());
             s.executeUpdate("UPDATE less_doc SET attrs = attrs || '{\"extra\":17}'::jsonb WHERE id=1");
             assertEquals(1, m.update().set(status, "PASS").set(color, "O'Reilly").set(weight, BigDecimal.TEN)
-                    .set(supplier, "new").set(tags, tags.append("C")).byId(1L).execute());
+                    .set(supplier, "new").set(tags, tags.append("C")).where(Material::getId).eq(1L).execute());
             var saved = m.findById(1L).orElseThrow();
             assertEquals("O'Reilly", saved.attrs.color);
             assertEquals(new Quality("PASS", 1), saved.attrs.quality);
@@ -346,25 +346,25 @@ class PgJsonTest {
                 assertTrue(rs.next());
                 assertEquals("17", rs.getString(1));
             }
-            assertEquals(0, m.update().set(status, "PASS").byId(1L).ifChanged().execute());
+            assertEquals(0, m.update().set(status, "PASS").where(Material::getId).eq(1L).ifChanged().execute());
             assertEquals(saved.updateTime, m.findById(1L).orElseThrow().updateTime);
             assertEquals(1, m.update().set(tags, tags.remove("A")).where(color).eq("O'Reilly").execute());
             assertEquals(List.of("B", "C"), m.findById(1L).orElseThrow().attrs.tags);
-            assertEquals(0, m.update().set(status, "X").byId(3L).execute());
+            assertEquals(0, m.update().set(status, "X").where(Material::getId).eq(3L).execute());
             assertNull(m.findById(3L).orElseThrow().updateTime);
-            assertEquals(0, m.update().set(tags.at(12), "x").byId(1L).execute());
-            assertEquals(1, m.update().set(color, color.jsonNull()).byId(1L).execute());
+            assertEquals(0, m.update().set(tags.at(12), "x").where(Material::getId).eq(1L).execute());
+            assertEquals(1, m.update().set(color, color.jsonNull()).where(Material::getId).eq(1L).execute());
             assertEquals(1, m.select().where(color.isJsonNull()).and(color.exists()).count());
-            assertEquals(1, m.update().set(color, color.delete()).byId(1L).execute());
+            assertEquals(1, m.update().set(color, color.delete()).where(Material::getId).eq(1L).execute());
             assertEquals(2, m.select().where(color.missing()).count());
-            assertEquals(1, m.update().set(Material::getAttrs, sample("white", 42)).byId(3L).execute());
+            assertEquals(1, m.update().set(Material::getAttrs, sample("white", 42)).where(Material::getId).eq(3L).execute());
             assertEquals(2, m.update(List.of(new Material(1, sample("green", 4)), new Material(2, null)))
                     .set(Material::getAttrs).execute());
             assertNull(m.findById(2L).orElseThrow().attrs);
             assertEquals("green", m.select(Material::getAttrs).where(Material::getId).eq(1L).value().orElseThrow().color);
-            assertEquals(1, m.update().setNull(Material::getAttrs).byId(1L).execute());
+            assertEquals(1, m.update().setNull(Material::getAttrs).where(Material::getId).eq(1L).execute());
             assertNull(m.findById(1L).orElseThrow().attrs);
-            assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).byId(3L).execute());
+            assertEquals(1, m.update().set(attrs, attrs.merge(sample("purple", 8))).where(Material::getId).eq(3L).execute());
             assertEquals("purple", m.findById(3L).orElseThrow().attrs.color);
             assertEquals(2, m.update(List.of(new Material(1, sample("blue", 7)), new Material(3, null)))
                     .set(Material::getAttrs).unnest().executeOrThrow());

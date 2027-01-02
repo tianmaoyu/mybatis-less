@@ -153,8 +153,8 @@ public interface StockMapper extends AppMapper<Stock> {
 if (qty <= 0) throw new IllegalArgumentException("扣减量必须大于零");
 int changed = mapper.update()
     .set(Stock::getAvailableQty).minus(qty)
-    .byId(stockId)
-    .where(Stock::getWarehouseId).eq(warehouseId)
+    .where(Stock::getId).eq(stockId)
+    .and(Stock::getWarehouseId).eq(warehouseId)
     .and(Stock::getAvailableQty).ge(qty)
     .execute();
 
@@ -173,7 +173,9 @@ mapper.delete()
     .execute();
 ```
 
-`byId` 与整个条件组取 AND。`eqIfPresent` 只跳过 null。`eq(null)` 被拒绝，请用 `isNull()`。空 IN 恒假。更新和删除必须有条件，空 SET 被拒绝。使用 `setNull` 显式清空一列，或用 `set`、`increment`、`decrement` 修改指定列。
+主键和版本都用普通条件。需要保留主键约束时，把 OR 放进分组，例如 `where(Stock::getId).eq(id).and(g -> g.where(Stock::getCode).eq("A").or(Stock::getCode).eq("B"))`。顶层 OR 会按 SQL 优先级扩大匹配范围。未完成比较的条件会在执行前报错。
+
+`eqIfPresent` 只跳过 null。`eq(null)` 被拒绝，请用 `isNull()`。空 IN 恒假。更新和删除必须有条件，空 SET 被拒绝。使用 `setNull` 显式清空一列，或用 `set`、`increment`、`decrement` 修改指定列。
 
 主键快捷方法 `findByIds`、`deleteById`、`deleteByIds` 和 `updateBatchById` 只按主键定位，不自动追加仓库或租户条件。权限隔离请由应用保证。每个构建器限本次调用使用，不跨线程共享。
 
@@ -192,7 +194,18 @@ mapper.update(stocks)
 
 ## 按出库明细批量预占库存
 
-适用模型在前面 Stock 示例基础上增加非空整数字段 `frozenQty` 和 `revision` 及其 getter。每条明细都带目标库存主键、预占数量和读取时的版本号。
+适用模型在前面 Stock 示例基础上增加非空整数字段 `frozenQty` 和 `revision` 及其 getter。版本比较只负责筛选。需要乐观锁时，显式递增版本，两步在同一条 SQL 中完成。Integer 用 `1`，Long 用 `1L`。
+
+```java
+int affected = mapper.update()
+    .set(Stock::getAvailableQty, newQty)
+    .increment(Stock::getRevision, 1)
+    .where(Stock::getId).eq(id)
+    .and(Stock::getRevision).eq(expectedRevision)
+    .execute();
+```
+
+影响 0 行时，记录可能不存在或版本已变化。批量预占时，每条明细都带目标库存主键、预占数量和读取时的版本号。
 
 ```java
 record Detail(Long stockId, Integer qty, Integer revision) {}
@@ -204,8 +217,9 @@ public long reserve(Long warehouseId, List<Detail> details) {
         .set(Stock::getAvailableQty).minus(Detail::qty)
         .set(Stock::getFrozenQty).plus(Detail::qty)
         .on(Stock::getId, Detail::stockId)
-        .version(Stock::getRevision, Detail::revision)
-        .where(Stock::getWarehouseId).eq(warehouseId)
+        .increment(Stock::getRevision, 1)
+        .where(Stock::getRevision).eq(Detail::revision)
+        .and(Stock::getWarehouseId).eq(warehouseId)
         .and(Stock::getAvailableQty).ge(Detail::qty)
         .executeOrThrow();
 }
@@ -217,16 +231,17 @@ public long reserve(Long warehouseId, List<Detail> details) {
 
 - `execute()` 允许部分命中，返回各块驱动报告的行数之和。
 - `executeOrThrow()` 逐块核对驱动报告的行数与输入数，第一块不符即抛出 `BatchCountMismatchException`。异常中的 `expected()` 和 `actual()` 仅针对出错块。它不负责开启或回滚事务。**不要在事务内吞掉异常**，否则先前的写入可能提交。普通赋值在不同驱动下可能有未变化行的计数差异，严格场景建议配合版本递增使用。
-- 版本字段支持 Integer、Long，匹配成功后加 1。增减量须为正整数或正 BigDecimal，且与实体字段类型一致。普通 `decrement` 不校验余额，`decrementIfEnough` 额外要求余额充足。算术目标列为 NULL 时跳过该行。小数应与数据库列的精度和小数位匹配。
+- 固定增量在每块 SQL 中只绑定一次。增减量须为正整数或正 BigDecimal，且与实体字段类型一致。普通 `decrement` 不校验余额，`decrementIfEnough` 额外要求余额充足。算术目标列为 NULL 时跳过该行。小数应与数据库列的精度和小数位匹配。
 - 先校验整批 ID、来源值和列权限，再分块写入。ID 不能为空或重复，按 Java 相等性判断，请使用与库内唯一规则一致的规范化主键。提取方法应当无副作用。每次执行按输入规模暂存键和值，超大批次建议由应用按事务边界分段。
 - `set(Stock::getNote, DetailWithNote::note)` 可以从包含备注的明细中直接赋值，包括 null。目标列不可重复，不能修改主键、受保护的填充列或只读列。公共字段继续按整个调用取一次值。
-- 旧实体写法继续支持，还可以追加范围条件和版本校验。所有附加条件整体加括号并与主键列表、余额和版本限制取 AND。仓库等必要条件用 `eq`，不要用会跳过空值的 `eqIfPresent`。混合 OR 条件请用 `andGroup` 明确范围。
+- 旧实体写法继续支持，还可以追加范围条件和版本校验。所有附加条件整体加括号并与主键列表、余额和逐行条件取 AND。仓库等必要条件用 `eq`，不要用会跳过空值的 `eqIfPresent`。混合 OR 条件请用 `andGroup` 明确范围。
 
 ```java
 mapper.updateBatchById(stocks)
     .columns(Stock::getAvailableQty)
-    .version(Stock::getRevision)
-    .where(Stock::getWarehouseId).eq(warehouseId)
+    .increment(Stock::getRevision, 1)
+    .where(Stock::getRevision).eq(Stock::getRevision)
+    .and(Stock::getWarehouseId).eq(warehouseId)
     .executeOrThrow();
 ```
 
@@ -250,7 +265,7 @@ long changed = mapper.updateFrom(lines)
 
 同一仓库内，只有物料编码相符、扣减前的可用量落在该明细的闭区间内且足够扣减时才会更新。例如两条库存都是 10，第一条要求 5 到 10，第二条要求 12 到 20，只有第一条符合范围。使用 PgMapper 时可在 `execute()` 前加 `unnest()`。
 
-- 逐行条件始终与匹配键、版本检查、公共条件组取 AND。公共条件之间可以使用 `or`。例如 `where(...).eq(1).or(...).eq(2).and(Stock::getCode).eq(Line::code)` 中，两条公共分支都要符合该行的编码。逐行方法引用仅用于顶层 `where`、`and`。
+- 逐行条件始终与匹配键、公共条件组取 AND。公共条件之间可以使用 `or`。例如 `where(...).eq(1).or(...).eq(2).and(Stock::getCode).eq(Line::code)` 中，两条公共分支都要符合该行的编码。逐行方法引用仅用于顶层 `where`、`and`。
 - `between` 包含上下界。混合固定下界和动态上界时可拆成 `ge(0)` 和 `le(Line::maxQty)`。任一逐行比较值为 null 时，第一块 SQL 发出前就会报错。数据库中的 NULL 不匹配普通比较，需要判断空值时使用 `isNull()` 或 `isNotNull()`。
 - 允许筛选本次要写入的列，比较使用修改前的值。传入逐行条件不会增加 SET 列。需要整批成功时在事务内用 `executeOrThrow()`。
 
@@ -309,7 +324,9 @@ WHERE _less_target.qty IS NOT NULL
 // 乐观锁。每行携带读取时的版本，匹配才更新且版本加一。
 long count = stockMapper.insertInto().values(rows)
     .onConflict(Stock::getWarehouseId, Stock::getCode)
-    .doUpdate(Stock::getQty).version(Stock::getRevision)
+    .doUpdate(Stock::getQty)
+    .increment(Stock::getRevision, 1)
+    .where(Stock::getRevision).eqExcluded()
     .ifChanged().execute();
 
 // 接收外部系统的库存快照。只有更新的版本可以覆盖数量并写入来源版本。
@@ -319,7 +336,7 @@ var applied = stockMapper.insertInto().values(snapshots)
     .returning();
 ```
 
-版本列必须参加 INSERT，传入非空 Integer 或 Long，不要重复放入 `doUpdate`。新行保留传入版本。冲突时，`version` 要求版本相等，`ifNewer` 要求传入版本严格大于库中版本，库中版本为 NULL 时两者都会跳过。对 `ifNewer` 来说，来源版本前进本身就算变化，即使加了 `ifChanged()` 也会写入新版本，防止稍后到达的旧快照覆盖数据。
+版本列必须参加 INSERT，传入非空 Integer 或 Long，不要重复放入 `doUpdate`。新行保留传入版本。冲突时，`eqExcluded()` 比较库中值与当前输入行同名列的值，只有显式调用 `increment(Stock::getRevision, 1)` 才会加一。与 `ifChanged()` 一起使用时，该固定增量不参与业务变化判断。`ifNewer` 要求传入版本严格大于库中版本，库中版本为 NULL 时两种比较都会跳过。对 `ifNewer` 来说，来源版本前进本身就算变化，即使加了 `ifChanged()` 也会写入新版本，防止稍后到达的旧快照覆盖数据。
 
 ### 修改和删除后直接取结果
 
@@ -329,25 +346,25 @@ var applied = stockMapper.insertInto().values(snapshots)
 // qty 必须大于 0。扣减失败时返回 Optional.empty()。
 var saved = stockMapper.update()
         .set(Stock::getAvailableQty).minus(qty)
-        .byId(id)
-        .where(Stock::getAvailableQty).ge(qty)
+        .where(Stock::getId).eq(id)
+        .and(Stock::getAvailableQty).ge(qty)
         .returningOne();
 
 var changed = stockMapper.update().set(Stock::getCode, newCode)
-        .byId(id).ifChanged().returning(Stock::getId);
+        .where(Stock::getId).eq(id).ifChanged().returning(Stock::getId);
 
 var removed = stockMapper.delete()
         .where(Stock::getId).in(ids).returning();
 ```
 
 - `returning()` 返回实际更新后的实体或删除前的实体。`returning(Stock::getId)` 只取一列，返回列表。多行结果无顺序保证。
-- `returningOne()` 在发送 SQL 前要求 `byId` 或顶层主键等值条件，拒绝可能扩大范围的顶层 OR。数据库应保证该键唯一。
+- `returningOne()` 在发送 SQL 前要求顶层主键等值条件，拒绝可能扩大范围的顶层 OR。数据库应保证该键唯一。
 - `ifChanged()` 使用 `IS DISTINCT FROM` 比较业务列与赋值表达式，支持 NULL、算术和 JSONB 局部修改。所有业务值相同时更新 0 行，数据库中的审计字段保持原样。返回 0 也可能是查询条件未命中。
 - `updateFrom(details)` 和 `update(rows)` 在 PgMapper 上默认使用 `UPDATE … FROM (VALUES …)`，按内存明细生成参数。匹配键应有唯一约束，重复输入键会被拒绝。原有版本、余额、审计和事务规则继续适用。
 
 ### PostgreSQL 大批量更新
 
-默认继续使用 `VALUES`。输入行多、每行参数多时，可在同一条链上加 `unnest()`，将每个匹配列和输入列各绑定为一个 JDBC 数组。以下示例中，500 条明细的主键、扣减量和预期版本合计用 3 个数组参数，`VALUES` 需要 1500 个参数。范围条件和自动填充参数另外计算。
+默认继续使用 `VALUES`。输入行多、每行参数多时，可在同一条链上加 `unnest()`，将每个匹配列和输入列各绑定为一个 JDBC 数组。以下示例中，500 条明细的主键、扣减量和预期版本合计用 3 个数组参数，`VALUES` 需要 1500 个参数。固定增量、范围条件和自动填充参数另外计算。
 
 ```java
 record Line(Long id, Integer qty, Integer revision) {}
@@ -355,9 +372,10 @@ record Line(Long id, Integer qty, Integer revision) {}
 long affected = stockMapper.updateFrom(lines)
         .on(Stock::getId, Line::id)
         .decrementIfEnough(Stock::getAvailableQty, Line::qty)
-        .version(Stock::getRevision, Line::revision)
+        .increment(Stock::getRevision, 1)
         .unnest()
-        .where(Stock::getWarehouseId).eq(warehouseId)
+        .where(Stock::getRevision).eq(Line::revision)
+        .and(Stock::getWarehouseId).eq(warehouseId)
         .executeOrThrow();
 ```
 
@@ -436,7 +454,7 @@ mapper.update().patch(
     doc.set(MaterialAttrs::color, "蓝色"),
     markPassed,
     doc.append(MaterialAttrs::tags, "新能源")
-).byId(100L).execute();
+).where(Material::getId).eq(100L).execute();
 ```
 
 `jsonb(字段, 回调)` 适合连续修改同一列。用 `get(字段, 回调)` 进入子对象，结束后可继续操作上层对象。
@@ -447,7 +465,7 @@ mapper.update()
         .set(MaterialAttrs::color, "蓝色")
         .get(MaterialAttrs::quality, q -> q.set(Quality::status, "PASS"))
         .append(MaterialAttrs::tags, "新能源"))
-    .byId(100L).execute();
+    .where(Material::getId).eq(100L).execute();
 ```
 
 两种写法可以和原有的 `set(路径, 值)` 混用。每个 JSONB 列只生成一次赋值，全部修改和审计字段由一条 UPDATE 完成。空修改、重复路径、祖先与子路径同时修改、整列覆盖与局部修改混用都会报错。
@@ -456,7 +474,7 @@ mapper.update()
 mapper.update()
     .patch(markPassed)
     .jsonb(Material::getAttrs, j -> j.increment(MaterialAttrs::weight, BigDecimal.ONE))
-    .byId(100L).ifChanged().execute();
+    .where(Material::getId).eq(100L).ifChanged().execute();
 
 var materials = mapper.select()
     .jsonb(Material::getAttrs, j -> j
@@ -486,9 +504,9 @@ var page = mapper.select().where(weight).gt(new BigDecimal("20"))
         .and(status).eq("PASS").and(tags.contains("汽车")).page(1, 20);
 
 int changed = mapper.update().set(color, "blue").set(status, "PASS")
-        .set(tags, tags.append("新能源")).byId(100L).execute();
+        .set(tags, tags.append("新能源")).where(Material::getId).eq(100L).execute();
 
-mapper.update().set(tags, tags.remove("汽车")).byId(100L).execute();
+mapper.update().set(tags, tags.remove("汽车")).where(Material::getId).eq(100L).execute();
 mapper.select().where(supplier).eq("供应商A").list();
 ```
 
@@ -536,10 +554,10 @@ mapper.update()
     .patch(docs.appendIfAbsent(MaterialAttrs::tags, "新能源"))
     .jsonb(Material::getAttrs, j -> j.update(MaterialAttrs::suppliers, s -> s
         .set(Supplier::name, "新供应商").where(Supplier::code).eq("S001")))
-    .byId(100L).ifChanged().execute();
+    .where(Material::getId).eq(100L).ifChanged().execute();
 
 mapper.update().patch(docs.removeIf(MaterialAttrs::suppliers,
-    s -> s.get(Supplier::code).eq("S002"))).byId(100L).execute();
+    s -> s.get(Supplier::code).eq("S002"))).where(Material::getId).eq(100L).execute();
 ```
 
 - 对象数组的 `anyMatch`、`update`、`removeIf` 对单个元素的直接属性做比较，条件之间为 AND，支持 `eq/ne/gt/ge/lt/le`。缺少属性或 JSON 类型不同的元素不会命中。禁止空条件和未完成的比较，`update` 至少需要一次 `set`。
@@ -563,7 +581,7 @@ var selected = itemMapper.select()
 var result = itemMapper.update()
     .array(Item::getTags).appendIfAbsent("新能源")
     .array(Item::getZones).appendAll(List.of(9L, 10L))
-    .byId(100L).returningOne();
+    .where(Item::getId).eq(100L).returningOne();
 ```
 
 仅支持默认下界为 1 的一维 PostgreSQL 数组，Java 端使用引用类型数组。可注册的元素类型为 String、Long、Integer、Short、Boolean、UUID、BigDecimal、Float 和 Double。每列一次局部修改，整列赋值使用 `set(Item::getTags, new String[]{"汽车"})`。多维、基本类型数组及批量 UNNEST 内嵌数组不在此接口的支持范围内。
@@ -621,7 +639,7 @@ Long id = row.id;
 | LambdaQueryWrapper + selectList | select().where(...).eq(...).list() |
 | selectOne / selectCount | select().one() / select().count() |
 | selectPage | select().page()，无需总数时用 slice() |
-| LambdaUpdateWrapper | update().set(...).byId(...).execute() |
+| LambdaUpdateWrapper | update().set(...).where(Stock::getId).eq(id).execute() |
 | updateBatchById | update(rows).set(...).execute() |
 | MetaObjectHandler | FillRules |
 

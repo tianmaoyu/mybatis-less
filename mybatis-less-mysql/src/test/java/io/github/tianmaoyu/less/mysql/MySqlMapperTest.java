@@ -629,7 +629,7 @@ class MySqlMapperTest {
             assertTrue(m.select().where(OrderRow::getRank).eq(50).exists());
             assertEquals(5, m.select().count());
 
-            assertEquals(1, m.update().set(OrderRow::getRank, 99).byId(1L).execute());
+            assertEquals(1, m.update().set(OrderRow::getRank, 99).where(OrderRow::getId).eq(1L).execute());
             assertEquals(99, m.findById(1L).orElseThrow().rank.intValue());
 
             // Batch CASE update with backticked columns.

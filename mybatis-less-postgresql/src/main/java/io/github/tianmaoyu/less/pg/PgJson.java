@@ -25,6 +25,10 @@ public final class PgJson implements ColumnDialect {
     public static <T, V> JsonPath<T, V> jsonb(Getter<T, V> column) { return json(column); }
     @Override public <T, V> JsonPath<T, V> document(Getter<T, V> field) { return json(field); }
 
+    @Override public <T, E> ArrayField<T, E> array(Getter<T, E[]> field) {
+        return new PgArrays.Field<>(field);
+    }
+
     /** Call during configuration, before opening sessions. Do not register broad types such as Map or Object. */
     public void register(Configuration configuration, Class<?>... entities) {
         for (Class<?> entity : entities) {
@@ -110,6 +114,8 @@ public final class PgJson implements ColumnDialect {
     }
 
     @Override public String read(Column column, Path<?, ?> path) {
+        if (path instanceof ArrayField.Size<?> length && length.path() instanceof PgArrays.Field<?, ?>)
+            return new PgArrays(column).size();
         if (path instanceof ArrayField.Size<?> size) return arraySql(column, size.path()).size();
         var p = checked(column, path);
         var keys = keys(column, p);
@@ -130,6 +136,8 @@ public final class PgJson implements ColumnDialect {
     }
 
     @Override public String test(Column column, Predicate<?> predicate) {
+        if (predicate instanceof ArrayField.Test<?> test && test.path() instanceof PgArrays.Field<?, ?>)
+            return new PgArrays(column).test(test);
         if (predicate instanceof ArrayField.Test<?> array) return arraySql(column, array.path()).test(array);
         if (!(predicate instanceof JsonPath.Test<?> test)) throw new IllegalArgumentException("Unknown JSON condition");
         String expr = jsonAt(column, keys(column, checked(column, test.path())));
@@ -141,6 +149,8 @@ public final class PgJson implements ColumnDialect {
     }
 
     @Override public Patch patch(Column column, List<Change> changes) {
+        if (!changes.isEmpty() && changes.get(0).path() instanceof PgArrays.Field<?, ?>)
+            return new PgArrays(column).patch(changes);
         var patch = new JsonPatch(column, this);
         for (Change change : changes) {
             var p = checked(column, change.path());

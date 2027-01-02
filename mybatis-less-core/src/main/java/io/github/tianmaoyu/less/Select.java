@@ -18,6 +18,19 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
 
     Select(LessMapper<T, ?> mapper) { super(mapper); this.mapper = mapper; }
 
+    public final <E> ArrayFilter<E> array(Getter<T, E[]> field) {
+        return new ArrayFilter<>(dialect.array(field));
+    }
+    public final class ArrayFilter<E> {
+        private final ArrayField<T, E> field;
+        private ArrayFilter(ArrayField<T, E> field) { this.field = field; }
+        public S contains(E item) { return and(field.contains(item)); }
+        public S containsAny(Collection<? extends E> items) { return and(field.containsAny(items)); }
+        public S containsAll(Collection<? extends E> items) { return and(field.containsAll(items)); }
+        public S isEmpty() { return and(field.isEmpty()); }
+        public Step<Integer> size() { return and(field.size()); }
+    }
+
     public final <D> S jsonb(Getter<T, D> field, Consumer<JsonDocument.Filter<T, D>> callback) {
         var path = dialect.document(field);
         return andGroup(group -> new JsonDocument.Filter<>(path, group).collect(callback));

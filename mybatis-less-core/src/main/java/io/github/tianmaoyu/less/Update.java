@@ -36,6 +36,20 @@ public final class Update<T, ID> extends Write<T, Update<T, ID>> {
         return this;
     }
 
+    public <E> ArrayEdit<E> array(Getter<T, E[]> field) {
+        return new ArrayEdit<>(dialect.array(field));
+    }
+    public final class ArrayEdit<E> {
+        private final ArrayField<T, E> field;
+        private ArrayEdit(ArrayField<T, E> field) { this.field = field; }
+        public Update<T, ID> append(E item) { return edit(field.path(), field.append(item)); }
+        public Update<T, ID> prepend(E item) { return edit(field.path(), field.prepend(item)); }
+        public Update<T, ID> appendAll(Collection<? extends E> items) { return edit(field.path(), field.appendAll(items)); }
+        public Update<T, ID> appendIfAbsent(E item) { return edit(field.path(), field.appendIfAbsent(item)); }
+        public Update<T, ID> remove(E item) { return edit(field.path(), field.remove(item)); }
+        public Update<T, ID> removeAt(int index) { return edit(field.path(), field.removeAt(index)); }
+    }
+
     public <D> Update<T, ID> jsonb(Getter<T, D> field, Consumer<JsonDocument.Editor<T, D>> callback) {
         var editor = new JsonDocument.Editor<>(dialect.document(field));
         for (var op : editor.collect(callback)) edit(op.path(), op.value());

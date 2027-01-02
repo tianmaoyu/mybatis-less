@@ -24,6 +24,9 @@ public interface ColumnDialect {
     default <T, D> JsonDocument<T, D> document(Getter<T, D> field) {
         throw new UnsupportedOperationException("JSONB requires a supporting mapper dialect");
     }
+    default <T, E> ArrayField<T, E> array(Getter<T, E[]> field) {
+        throw new UnsupportedOperationException("Arrays require a supporting mapper dialect");
+    }
     default String parameter(Column column, Object value) { return column.parameter(value); }
     default String read(Column column, Path<?, ?> path) { throw unsupported(); }
     default String argument(Column column, Path<?, ?> path, Object value) { throw unsupported(); }

@@ -9,7 +9,7 @@ import org.apache.ibatis.type.ArrayTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import static java.util.Map.entry;
 
-/** Explicit parameter handler, never registered globally for application arrays. */
+/** Used explicitly by UNNEST or registered per concrete array class by PgArrays. */
 public final class PgArrayTypeHandler extends ArrayTypeHandler {
     private static final Map<Class<?>, String> TYPES = Map.ofEntries(
             entry(String.class, "text"), entry(Boolean.class, "bool"),

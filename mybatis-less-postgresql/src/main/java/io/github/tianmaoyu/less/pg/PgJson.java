@@ -12,6 +12,7 @@ public final class PgJson implements ColumnDialect {
     public static final PgJson DEFAULT = new PgJson();
     private final JsonCodec custom;
 
+    @Override public boolean unquotedProjection() { return true; }
     private PgJson() { custom = null; }
     public PgJson(JsonCodec codec) { custom = Objects.requireNonNull(codec); }
     private static class Defaults {
@@ -111,6 +112,20 @@ public final class PgJson implements ColumnDialect {
         if (!(checked(column, path) instanceof JsonPath.ArrayPath<?, ?> array))
             throw new IllegalArgumentException("Expected JSON array");
         return new JsonArraySql(this, column, array, jsonAt(column, keys(column, array)));
+    }
+
+    @Override public String project(Column column, Path<?, ?> path) {
+        var p = checked(column, path);
+        if (p.type == List.class && !(p instanceof JsonPath.ArrayPath<?, ?>))
+            throw new IllegalArgumentException("Use an array getter for list projection");
+        return "CAST(" + jsonAt(column, keys(column, p)) + " AS text)";
+    }
+
+    @Override @SuppressWarnings("unchecked")
+    public <V> V decode(Path<?, V> path, String value) {
+        if ("null".equals(value)) return null;
+        if (path instanceof JsonPath.ArrayPath<?, ?> array) return (V) codec().decodeList(value, array.elementType());
+        return (V) codec().decode(value, boxed((JsonPath<?, ?>) path));
     }
 
     @Override public String read(Column column, Path<?, ?> path) {

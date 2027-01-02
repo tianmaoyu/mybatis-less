@@ -9,6 +9,8 @@ public final class Sql {
     private final List<Object> args;
 
     private Sql(String text, List<Object> args) {
+        // The same MyBatis parameter may occur in both SET and a guard.
+        if (placeholders(text) > Bind.MAX) throw new IllegalArgumentException("Too many JDBC parameters");
         this.text = text;
         this.args = Collections.unmodifiableList(new ArrayList<>(args));
     }
@@ -16,6 +18,12 @@ public final class Sql {
     public static String provideSql(@Param("s") Sql sql) { return sql.text; }
     public List<Object> getArgs() { return args; }
     Sql suffix(String clause) { return new Sql(text + clause, args); }
+
+    static int placeholders(String sql) {
+        int count = 0;
+        for (int i = sql.indexOf("#{"); i >= 0; i = sql.indexOf("#{", i + 2)) count++;
+        return count;
+    }
 
     static final class Bind {
         static final int MAX = 30000;
@@ -41,11 +49,21 @@ public final class Sql {
             return path;
         }
         String in(ColumnDialect dialect, Model.Col col, Collection<?> values) {
+            return in(dialect, col, values, SqlDialect.STANDARD);
+        }
+        String in(ColumnDialect dialect, Model.Col col, Collection<?> values, SqlDialect statements) {
             if (values.isEmpty()) return "1 = 0";
+            var arrays = statements.membership(dialect, col.field(), values.size());
+            if (arrays != null) {
+                List<?> copy = List.copyOf(values);
+                copy.forEach(col::check);
+                return arrays.membership(dialect.column(col.name()), arrays.array(arrayColumn(col, arrays),
+                        copy.size(), copy::get));
+            }
             StringJoiner list = new StringJoiner(", ", dialect.column(col.name()) + " IN (", ")");
             for (Object v : values) {
                 col.check(Objects.requireNonNull(v, "Null IN value"));
-                list.add(add(v));
+                list.add(dialect.parameter(column(col), v));
             }
             return list.toString();
         }

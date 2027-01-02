@@ -24,11 +24,12 @@ public abstract class Where<T, S extends Where<T, S>> {
     @SuppressWarnings("unchecked")
     final S self() { return (S) this; }
 
-    private void checkComplete() {
+    final void checkComplete() {
         if (pending != null) throw new IllegalStateException("Missing comparison for " + pending.col.name());
     }
 
     private S append(String connector, Function<Sql.Bind, String> term) {
+        checkComplete();
         if (!parts.isEmpty() && connector.equals("OR")) hasOr = true;
         String prefix = parts.isEmpty() ? "" : " " + connector + " ";
         parts.add(b -> prefix + term.apply(b));
@@ -137,6 +138,7 @@ public abstract class Where<T, S extends Where<T, S>> {
             return path == null ? dialect.parameter(b.column(col), value) : dialect.argument(b.column(col), path, value);
         }
         private String membership(Sql.Bind b, List<V> values) {
+            if (path == null) return b.in(dialect, col, values, statements);
             if (values.isEmpty()) return "1 = 0";
             StringJoiner list = new StringJoiner(", ", left(b) + " IN (", ")");
             for (V v : values) { check(v); list.add(argument(b, v)); }
@@ -153,6 +155,19 @@ public abstract class Where<T, S extends Where<T, S>> {
             if (path == null && col == model.id && op.equals(" = ")) keyEquality = true;
             return result;
         }
+        private S compareColumn(String op, Getter<T, V> other, Void[] none) {
+            if (path != null || none.length != 0) throw new IllegalArgumentException("Expected a mapped column");
+            var right = model.column(other);
+            col.requireSameType(right);
+            return addTerm(b -> left(b) + op + dialect.column(right.name()));
+        }
+        // Fixed-arity value and batch row overloads keep priority, including optional eq(null).
+        public S eq(Getter<T, V> other, Void... none) { return compareColumn(" = ", other, none); }
+        public S ne(Getter<T, V> other, Void... none) { return compareColumn(" <> ", other, none); }
+        public S lt(Getter<T, V> other, Void... none) { return compareColumn(" < ", other, none); }
+        public S le(Getter<T, V> other, Void... none) { return compareColumn(" <= ", other, none); }
+        public S gt(Getter<T, V> other, Void... none) { return compareColumn(" > ", other, none); }
+        public S ge(Getter<T, V> other, Void... none) { return compareColumn(" >= ", other, none); }
         public S eq(V value) { return compare(" = ", value); }
         public S ne(V value) { return compare(" <> ", value); }
         public S gt(V value) { return compare(" > ", value); }

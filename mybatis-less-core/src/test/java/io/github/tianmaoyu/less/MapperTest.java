@@ -72,6 +72,22 @@ class MapperTest {
         assertThrows(IllegalStateException.class, unfinished::execute);
         assertThrows(IllegalStateException.class, () -> m.delete().where(Stock::getWarehouseId).eq(1L)
                 .and(g -> g.where(Stock::getId)).execute());
+        var locked = m.select().forUpdate();
+        assertThrows(IllegalStateException.class, locked::count);
+        assertThrows(IllegalStateException.class, locked::exists);
+        assertThrows(IllegalStateException.class, () -> locked.sum(Stock::getAvailableQty));
+        assertThrows(IllegalStateException.class, () -> locked.page(1, 10));
+        assertThrows(IllegalStateException.class, () -> locked.slice(1, 10));
+        assertThrows(IllegalStateException.class, () -> locked.cursor(null, 10));
+        assertThrows(IllegalStateException.class, () -> locked.offset(1).limit(1).list());
+        assertThrows(IllegalStateException.class, () -> m.update().set(Stock::getCode, "A")
+                .where(Stock::getWarehouseId).eq(1L).executeOrThrow());
+        var missing = m.update().set(Stock::getCode, "B").where(Stock::getId).eq(1L);
+        missing.set(Stock::getAvailableQty);
+        assertThrows(IllegalStateException.class, missing::execute);
+        var bindings = new Sql.Bind();
+        String repeated = bindings.add(1);
+        assertThrows(IllegalArgumentException.class, () -> bindings.finish(repeated.repeat(Sql.Bind.MAX + 1)));
         assertEquals(2, statements.size());
     }
 

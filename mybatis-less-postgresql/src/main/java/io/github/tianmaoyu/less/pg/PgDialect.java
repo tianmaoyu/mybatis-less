@@ -16,8 +16,14 @@ enum PgDialect implements SqlDialect, SqlDialect.Values {
     @Override public <T> List<T> writeRows(LessMapper<T, ?> mapper, Sql sql) {
         return ((PgMapper<T, ?>) mapper).lessReturning(sql);
     }
-    @Override public <T> List<T> lockRows(LessMapper<T, ?> mapper, Sql sql) {
-        return ((PgMapper<T, ?>) mapper).lessLockedRows(sql);
+    @Override public Unnest membership(ColumnDialect columns, java.lang.reflect.Field field, int size) {
+        if (size < 64 || field.isAnnotationPresent(Jsonb.class)) return null;
+        Class<?> type = java.lang.invoke.MethodType.methodType(field.getType()).wrap().returnType();
+        return PgArrayTypeHandler.supports(type) ? unnest(columns) : null;
+    }
+    @Override public String limitedWrite(String table, String key, String predicate, String order, String limit, boolean skip) {
+        return " WHERE " + key + " IN (SELECT " + key + " FROM " + table + predicate + " ORDER BY " + order
+                + " LIMIT " + limit + " FOR UPDATE" + (skip ? " SKIP LOCKED" : "") + ")";
     }
     @Override public Unnest unnest(ColumnDialect columns) { return new PgUnnest((PgJson) columns); }
     @Override public Values valuesStrategy() { return this; }

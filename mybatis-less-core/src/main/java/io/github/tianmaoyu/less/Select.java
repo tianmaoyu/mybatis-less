@@ -87,11 +87,37 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
                 : projection.stream().map(c -> c.select(dialect)).collect(Collectors.joining(", "));
     }
 
+    private record Seek(List<Object> values) {}
+
+    private String seekFilter(Sql.Bind b, Seek cursor) {
+        var columns = order.keySet().stream().map(c -> dialect.column(c.name())).toList();
+        var directions = new ArrayList<>(order.values());
+        var guards = new StringJoiner(" AND ", " WHERE ", "");
+        columns.forEach(c -> guards.add(c + " IS NOT NULL"));
+        if (!cursor.values.isEmpty()) {
+            List<String> args = cursor.values.stream().map(b::add).toList();
+            if (new HashSet<>(directions).size() == 1) {
+                String op = directions.get(0).equals(" ASC") ? " > " : " < ";
+                guards.add("(" + String.join(", ", columns) + ")" + op + "(" + String.join(", ", args) + ")");
+            } else {
+                StringJoiner alternatives = new StringJoiner(" OR ", "(", ")");
+                String prefix = "";
+                for (int i = 0; i < columns.size(); i++) {
+                    String op = directions.get(i).equals(" ASC") ? " > " : " < ";
+                    alternatives.add(prefix + columns.get(i) + op + args.get(i));
+                    prefix += columns.get(i) + " = " + args.get(i) + " AND ";
+                }
+                guards.add(alternatives.toString());
+            }
+        }
+        return guards + additionalFilter(b);
+    }
+
     private Sql build(Integer max, long skip, Object after) {
         if (lock && (distinct || !groupKeys.isEmpty())) throw new IllegalStateException("Cannot lock DISTINCT results");
-        if (!waitPolicy.isEmpty() && skip != 0) throw new IllegalStateException("Use limit without offset for locking reads");
+        if (lock && skip != 0) throw new IllegalStateException("Use limit without offset for locking reads");
         Sql.Bind b = new Sql.Bind();
-        String predicate = after == null ? filter(b, false)
+        String predicate = after instanceof Seek seek ? seekFilter(b, seek) : after == null ? filter(b, false)
                 : " WHERE " + dialect.column(model.id.name()) + " > " + b.add(after) + additionalFilter(b);
         String prefix = distinct ? "DISTINCT " : groupPrefix;
         var sorting = new LinkedHashMap<Model.Col, String>();
@@ -140,12 +166,20 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final Optional<T> first() { return fetchOne(1); }
     public final Optional<T> one() { return fetchOne(2); }
     private Optional<T> fetchOne(int max) {
-        List<T> rows = read(build(limit == null ? max : Math.min(limit, max), offset, null));
+        if (max == 2 && limit != null && limit == 1)
+            throw new IllegalStateException("Use first() with limit(1), one() checks uniqueness");
+        if (lock && max == 2 && !singleKey()) throw new IllegalStateException("Use first() or lock one primary key");
+        List<T> rows = entities(read(build(max, offset, null)));
         if (rows.size() > 1) throw new IllegalStateException("Expected at most one row");
         return Optional.ofNullable(rows.isEmpty() ? null : rows.get(0));
     }
 
+    private void unlocked() {
+        if (lock) throw new IllegalStateException("Use list(), first() or primary-key one() with forUpdate()");
+    }
+
     public final long count() {
+        unlocked();
         Sql.Bind b = new Sql.Bind();
         String from = " FROM " + dialect.table(model.table) + filter(b, false);
         if (!groupKeys.isEmpty()) {
@@ -155,6 +189,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         return mapper.lessCount(b.finish("SELECT COUNT(*)" + from));
     }
     public final boolean exists() {
+        unlocked();
         Sql.Bind b = new Sql.Bind();
         return mapper.lessCount(b.finish("SELECT CASE WHEN EXISTS (SELECT 1 FROM " + dialect.table(model.table)
                 + filter(b, false) + ") THEN 1 ELSE 0 END")) != 0;
@@ -162,6 +197,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final BigDecimal sum(Getter<T, ? extends Number> field) { return number("SUM", field); }
     public final BigDecimal avg(Getter<T, ? extends Number> field) { return number("AVG", field); }
     private BigDecimal number(String op, Getter<T, ?> field) {
+        unlocked();
         if (!groupKeys.isEmpty()) throw new IllegalStateException("Aggregate with distinctOn is ambiguous");
         Sql.Bind b = new Sql.Bind();
         String expr = op + "(" + (distinct ? "DISTINCT " : "") + dialect.column(model.column(field).name()) + ")";
@@ -170,6 +206,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     public final <V> V max(Getter<T, V> field) { return extreme("MAX", field); }
     public final <V> V min(Getter<T, V> field) { return extreme("MIN", field); }
     private <V> V extreme(String op, Getter<T, V> field) {
+        unlocked();
         if (!groupKeys.isEmpty()) throw new IllegalStateException("Aggregate with distinctOn is ambiguous");
         Sql.Bind b = new Sql.Bind();
         Model.Col c = model.column(field);
@@ -179,7 +216,7 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
     }
 
     private long pageOffset(int number, int size) {
-        if (!waitPolicy.isEmpty()) throw new IllegalStateException("Use limit().list() with a lock wait policy");
+        unlocked();
         if (limit != null || offset != 0) throw new IllegalStateException("Do not mix pagination modes");
         if (number < 1 || size < 1) throw new IllegalArgumentException("Page and size must be positive");
         return (number - 1L) * size;
@@ -193,6 +230,84 @@ public abstract class Select<T, S extends Select<T, S>> extends Where<T, S> {
         long start = pageOffset(number, size);
         var rows = entities(read(build(Math.addExact(size, 1), start, null)));
         return new Slice<>(number, size, rows.size() > size, rows.subList(0, Math.min(size, rows.size())));
+    }
+
+    /** Seek over non-null ordered keys. The last sort column must be the unique primary key. */
+    public final CursorPage<T, List<Object>> seek(List<?> after, int size) {
+        pageOffset(1, size);
+        var keys = List.copyOf(order.keySet());
+        if (keys.isEmpty() || keys.get(keys.size() - 1) != model.id || distinct || !groupKeys.isEmpty()
+                || (!projection.isEmpty() && !projection.containsAll(keys)))
+            throw new IllegalArgumentException("Select all seek columns and order by primary key last");
+        if (after != null) {
+            if (after.size() != keys.size()) throw new IllegalArgumentException("Cursor arity mismatch");
+            for (int i = 0; i < after.size(); i++) keys.get(i).check(Objects.requireNonNull(after.get(i)));
+        }
+        var cursor = new Seek(after == null ? List.of() : List.copyOf(after));
+        var rows = read(build(Math.addExact(size, 1), 0, cursor));
+        boolean more = rows.size() > size;
+        var next = more ? keys.stream().map(c -> c.read(rows.get(size - 1))).toList() : null;
+        return new CursorPage<>(rows.subList(0, Math.min(rows.size(), size)), next, more);
+    }
+
+    private Model.Col selected(Getter<T, ?> field) {
+        var col = model.column(field);
+        if (!projection.isEmpty() && !projection.contains(col))
+            throw new IllegalArgumentException("Missing selected column " + col.name());
+        return col;
+    }
+
+    public final <K> Map<K, T> mapBy(Getter<T, K> key) { return index(key, row -> row); }
+    public final <K, V> Map<K, V> mapBy(Getter<T, K> key, Getter<T, V> value) {
+        selected(value);
+        return index(key, value);
+    }
+    private <K, V> Map<K, V> index(Getter<T, K> key, java.util.function.Function<T, V> value) {
+        selected(key);
+        Map<K, V> result = new LinkedHashMap<>();
+        for (T row : list()) {
+            K k = key.apply(row);
+            if (result.containsKey(k)) throw new IllegalStateException("Duplicate map key, use groupByKey()");
+            result.put(k, value.apply(row));
+        }
+        return Collections.unmodifiableMap(result);
+    }
+    public final <K> Map<K, List<T>> groupByKey(Getter<T, K> key) {
+        selected(key);
+        Map<K, List<T>> groups = new LinkedHashMap<>();
+        for (T row : list()) groups.computeIfAbsent(key.apply(row), k -> new ArrayList<>()).add(row);
+        groups.replaceAll((k, group) -> List.copyOf(group));
+        return Collections.unmodifiableMap(groups);
+    }
+
+    public final <K> Aggregates<K> groupBy(Getter<T, K> key) { return new Aggregates<>(model.column(key)); }
+    public final class Aggregates<K> {
+        private final Model.Col key;
+        private Aggregates(Model.Col key) { this.key = key; }
+        public Map<K, Long> count() { return aggregate("COUNT(*)", Number::longValue); }
+        public Map<K, BigDecimal> sum(Getter<T, ? extends Number> field) { return decimal("SUM", field); }
+        public Map<K, BigDecimal> avg(Getter<T, ? extends Number> field) { return decimal("AVG", field); }
+        private Map<K, BigDecimal> decimal(String op, Getter<T, ?> field) {
+            return aggregate(op + "(" + dialect.column(model.column(field).name()) + ")", n -> new BigDecimal(n.toString()));
+        }
+        private <V> Map<K, V> aggregate(String expression, java.util.function.Function<Number, V> convert) {
+            unlocked();
+            if (distinct || !groupKeys.isEmpty() || !order.isEmpty() || limit != null || offset != 0 || !projection.isEmpty())
+                throw new IllegalStateException("Use select().where(...).groupBy(...) without projection, sorting or paging");
+            var b = new Sql.Bind();
+            String column = dialect.column(key.name());
+            Sql sql = b.finish("SELECT " + column + " AS less_key, " + expression + " AS less_value FROM "
+                    + dialect.table(model.table) + filter(b, false) + " GROUP BY " + column);
+            Map<K, V> result = new LinkedHashMap<>();
+            for (var row : mapper.lessGroups(sql)) {
+                Object raw = row == null ? null : row.get("less_key");
+                key.check(raw);
+                @SuppressWarnings("unchecked") K k = (K) raw;
+                Number n = row == null ? null : (Number) row.get("less_value");
+                result.put(k, n == null ? null : convert.apply(n));
+            }
+            return Collections.unmodifiableMap(result);
+        }
     }
 
     /** Ascending primary-key seek. No OFFSET scan, no count. */

@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.*;
 
 /** Opt-in MySQL extensions with backtick identifiers. Existing LessMapper methods remain available. */
 public interface MySqlMapper<T, ID> extends LessMapper<T, ID> {
+    @Override default SqlDialect sqlDialect() { return MySqlDialect.DEFAULT; }
     @Override default MySqlDialect columnDialect() { return MySqlDialect.DEFAULT; }
 
     @Override

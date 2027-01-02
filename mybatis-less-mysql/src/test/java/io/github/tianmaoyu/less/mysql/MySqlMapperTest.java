@@ -649,6 +649,10 @@ class MySqlMapperTest {
             assertEquals(44, m.findById(4L).orElseThrow().rank.intValue());
             assertEquals(55, m.findById(5L).orElseThrow().rank.intValue());
 
+            var locked = m.select().where(OrderRow::getId).eq(2L).forUpdate().skipLocked();
+            assertTrue(locked.one().isPresent());
+            assertTrue(locked.one().isPresent());
+            assertTrue(locked.preview().sql().endsWith("FOR UPDATE SKIP LOCKED"));
             // Row lock and cursor pagination with backticks.
             assertTrue(m.select().where(OrderRow::getId).eq(2L).forUpdate().one().isPresent());
             var cursor = m.select().orderByAsc(OrderRow::getId).cursor(0L, 2);

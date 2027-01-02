@@ -20,6 +20,7 @@ public interface ColumnDialect {
     /** Qualified table name ("table" or "schema.table"); default keeps core's unquoted form. */
     default String table(String name) { return name; }
     /** Single column name (also used for result aliases); default keeps core's unquoted form. */
+    default boolean unquotedProjection() { return false; }
     default String column(String name) { return name; }
     default <T, D> JsonDocument<T, D> document(Getter<T, D> field) {
         throw new UnsupportedOperationException("JSONB requires a supporting mapper dialect");
@@ -28,6 +29,8 @@ public interface ColumnDialect {
         throw new UnsupportedOperationException("Arrays require a supporting mapper dialect");
     }
     default String parameter(Column column, Object value) { return column.parameter(value); }
+    default String project(Column column, Path<?, ?> path) { throw unsupported(); }
+    default <V> V decode(Path<?, V> path, String value) { throw unsupported(); }
     default String read(Column column, Path<?, ?> path) { throw unsupported(); }
     default String argument(Column column, Path<?, ?> path, Object value) { throw unsupported(); }
     default String test(Column column, Predicate<?> predicate) { throw unsupported(); }

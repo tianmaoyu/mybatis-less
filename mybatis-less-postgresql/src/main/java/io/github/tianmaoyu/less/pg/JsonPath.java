@@ -33,7 +33,22 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
 
     @Override public Getter<T, ?> root() { return root; }
 
+    private static final ClassValue<java.util.concurrent.atomic.AtomicReference<Method>> METHODS = new ClassValue<>() {
+        @Override protected java.util.concurrent.atomic.AtomicReference<Method> computeValue(Class<?> type) {
+            return new java.util.concurrent.atomic.AtomicReference<>();
+        }
+    };
+
     private static Method getter(Getter<?, ?> ref) {
+        var slot = METHODS.get(ref.getClass());
+        Method cached = slot.get();
+        if (cached != null) return cached;
+        Method resolved = resolve(ref);
+        slot.set(resolved);
+        return resolved;
+    }
+
+    private static Method resolve(Getter<?, ?> ref) {
         try {
             Method replace = ref.getClass().getDeclaredMethod("writeReplace");
             replace.setAccessible(true);
@@ -95,6 +110,7 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
 
     public static final class ArrayPath<T, E> extends JsonPath<T, List<E>> implements ArrayField.ObjectsPath<T, E> {
         private final Class<?> element;
+        Class<?> elementType() { return element; }
         private ArrayPath(JsonPath<T, ?> parent, Method getter) {
             super(parent, getter, getter.getReturnType());
             if (!(getter.getGenericReturnType() instanceof ParameterizedType p)

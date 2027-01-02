@@ -21,6 +21,8 @@ public final class PgArrayTypeHandler extends ArrayTypeHandler {
             entry(LocalTime.class, "time"), entry(LocalDateTime.class, "timestamp"),
             entry(OffsetDateTime.class, "timestamptz"));
 
+    static boolean supports(Class<?> type) { return TYPES.containsKey(type); }
+
     static String elementType(Class<?> type) {
         String name = TYPES.get(type);
         if (name == null) throw new IllegalArgumentException("Unsupported UNNEST type " + type + ". Use VALUES instead.");

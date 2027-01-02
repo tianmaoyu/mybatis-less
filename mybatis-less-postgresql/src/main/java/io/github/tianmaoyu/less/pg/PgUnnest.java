@@ -25,6 +25,12 @@ record PgUnnest(PgJson json) implements SqlDialect.Unnest {
         return document ? "CAST(" + parameter + " AS jsonb[])" : parameter;
     }
 
+    @Override public String membership(String column, String array) { return column + " = ANY(" + array + ")"; }
+
+    @Override public String insert(List<String> parameters) {
+        return " SELECT * FROM UNNEST(" + String.join(", ", parameters) + ")";
+    }
+
     @Override public String from(List<String> parameters, String alias, List<String> aliases) {
         return " FROM UNNEST(" + String.join(", ", parameters) + ") AS " + alias
                 + "(" + String.join(", ", aliases) + ")";

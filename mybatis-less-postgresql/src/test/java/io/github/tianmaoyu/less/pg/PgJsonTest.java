@@ -318,6 +318,21 @@ class PgJsonTest {
         }
     }
 
+    @Test void typedProjectionReadsOnlyThePathAndPreservesNulls() throws Exception {
+        try (var session = fixture()) {
+            var m = session.getMapper(Materials.class);
+            assertEquals(2, m.insertInto().unnest().values(List.of(new Material(1, sample("green", 3)),
+                    new Material(2, null))).execute());
+            var colors = m.select(color).orderBy(Material::getId).asc();
+            assertEquals(java.util.Arrays.asList("green", null), colors.values());
+            assertFalse(colors.preview().sql().contains("color'key"));
+            assertEquals(new Quality("WAIT", 1), m.select(attrs.get(Attrs::getQuality))
+                    .where(Material::getId).eq(1L).value().orElseThrow());
+            assertEquals(List.of(new Supplier("ACME")), m.select(attrs.get(Attrs::getSuppliers))
+                    .where(Material::getId).eq(1L).value().orElseThrow());
+        }
+    }
+
     @Test void typedJsonbRoundTrip() throws Exception {
         try (SqlSession session = fixture(); Statement s = session.getConnection().createStatement()) {
             Materials m = session.getMapper(Materials.class);

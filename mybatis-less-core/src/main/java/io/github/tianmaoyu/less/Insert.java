@@ -84,6 +84,8 @@ public class Insert<T> {
         public String projection() { return model.projection(dialect); }
     }
 
+    protected SqlDialect.Unnest insertArrays() { return null; }
+
     protected String suffix(InsertContext context, boolean returning) { return ""; }
 
     /** Verify that the entity primary key is database-generated before running a key-returning insert. */
@@ -133,7 +135,21 @@ public class Insert<T> {
         Sql.Bind fixed = new Sql.Bind();
         var context = new InsertContext(cols, fill, fixed);
         String tail = suffix(context, returning);
-        return Batches.chunks(mapper, rows, cols.size(), fixed.size(), chunk -> {
+        String prefix = "INSERT INTO " + dialect.table(model.table) + context.alias + " (" + names + ")";
+        var arrays = insertArrays();
+        if (arrays != null) {
+            // SELECT cannot express DEFAULT for an individual cell. Check every chunk before writing.
+            for (var col : cols) if (col.defaultIfNull() && rows.stream().anyMatch(row -> fill.insertValue(col, row) == null))
+                throw new IllegalArgumentException("Use VALUES for per-row DEFAULT: " + col.name());
+            return Batches.chunks(mapper, rows, 0, Sql.placeholders(tail) + cols.size(), chunk -> {
+                Sql.Bind b = fixed.copy();
+                var params = new ArrayList<String>();
+                for (var col : cols) params.add(arrays.array(b.arrayColumn(col, arrays), chunk.size(),
+                        i -> fill.insertValue(col, chunk.get(i))));
+                return sink.applyAsInt(b.finish(prefix + arrays.insert(params) + tail));
+            });
+        }
+        return Batches.chunks(mapper, rows, cols.size(), Sql.placeholders(tail), chunk -> {
             Sql.Bind b = fixed.copy();
             StringJoiner values = new StringJoiner(", ");
             for (T row : chunk) {
@@ -144,7 +160,7 @@ public class Insert<T> {
                 }
                 values.add(tuple.toString());
             }
-            return sink.applyAsInt(b.finish("INSERT INTO " + dialect.table(model.table) + context.alias + " (" + names + ") VALUES " + values + tail));
+            return sink.applyAsInt(b.finish(prefix + " VALUES " + values + tail));
         });
     }
 

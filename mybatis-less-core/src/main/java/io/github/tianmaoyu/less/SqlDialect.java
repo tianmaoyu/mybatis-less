@@ -14,7 +14,13 @@ public interface SqlDialect {
     default String changed(String column, String value) { throw unsupported("ifChanged"); }
     default String returning(String projection) { throw unsupported("returning"); }
     default <T> List<T> writeRows(LessMapper<T, ?> mapper, Sql sql) { throw unsupported("returning"); }
-    default <T> List<T> lockRows(LessMapper<T, ?> mapper, Sql sql) { return mapper.lessRows(sql); }
+    default <T> List<T> lockRows(LessMapper<T, ?> mapper, Sql sql) { return mapper.lessLockedRows(sql); }
+
+    default Unnest membership(ColumnDialect columns, java.lang.reflect.Field field, int size) { return null; }
+
+    default String limitedWrite(String table, String key, String predicate, String order, String limit, boolean skip) {
+        throw unsupported("limited write");
+    }
 
     /** A null strategy keeps the portable CASE renderer. */
     default Values valuesStrategy() { return null; }
@@ -28,6 +34,8 @@ public interface SqlDialect {
     interface Unnest {
         Class<? extends TypeHandler<?>> handler();
         String array(ColumnDialect.Column column, int size, IntFunction<Object> read);
+        default String membership(String column, String array) { throw unsupported("array membership"); }
+        default String insert(List<String> parameters) { throw unsupported("array insert"); }
         String from(List<String> parameters, String alias, List<String> aliases);
     }
 

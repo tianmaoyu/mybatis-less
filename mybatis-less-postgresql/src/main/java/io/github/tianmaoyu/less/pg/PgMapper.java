@@ -13,11 +13,6 @@ public interface PgMapper<T, ID> extends LessMapper<T, ID> {
     @SuppressWarnings("unchecked")
     default PgInsert<T> insertInto(Getter<T, ?>... fields) { return new PgInsert<>(this, fields); }
 
-    // A repeated locking read must reach the database even in the same SqlSession.
-    @SelectProvider(value = Sql.class, affectData = true)
-    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
-    List<T> lessLockedRows(@Param("s") Sql sql);
-
     @SelectProvider(value = Sql.class, affectData = true)
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<T> lessReturning(@Param("s") Sql sql);

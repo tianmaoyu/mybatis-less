@@ -3,7 +3,9 @@ package io.github.tianmaoyu.less.mysql;
 import io.github.tianmaoyu.less.ColumnDialect;
 
 /** Backtick identifier renderer. Qualified table names quote each segment separately. */
-public final class MySqlDialect implements ColumnDialect {
+public final class MySqlDialect implements ColumnDialect, io.github.tianmaoyu.less.SqlDialect {
+    @Override public String changed(String column, String value) { return "NOT (" + column + " <=> " + value + ")"; }
+    @Override public String waitPolicy(boolean skip) { return skip ? " SKIP LOCKED" : " NOWAIT"; }
     public static final MySqlDialect DEFAULT = new MySqlDialect();
 
     public MySqlDialect() {}

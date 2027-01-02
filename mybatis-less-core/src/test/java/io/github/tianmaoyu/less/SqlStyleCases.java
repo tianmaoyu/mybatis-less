@@ -22,6 +22,30 @@ final class SqlStyleCases {
         var stored = m.findById(13L).orElseThrow();
         check(stored.note.equals("db") && stored.createId == 77L, "defaults and audit");
 
+        check(m.select().where(Stock::getFrozenQty).lt(Stock::getAvailableQty).count() == 3, "column comparison");
+        check(m.select().mapBy(Stock::getId).get(12L).code.equals("B"), "map rows");
+        check(m.select().mapBy(Stock::getId, Stock::getCode).get(11L).equals("A"), "map values");
+        rejects(IllegalStateException.class, () -> m.select().mapBy(Stock::getWarehouseId));
+        check(m.select().groupByKey(Stock::getWarehouseId).get(1L).size() == 2, "in memory");
+        check(m.select().groupBy(Stock::getWarehouseId).count().get(1L) == 2L, "group count");
+        check(m.select().groupBy(Stock::getWarehouseId).sum(Stock::getAvailableQty)
+                .get(1L).compareTo(BigDecimal.valueOf(30)) == 0, "group sum");
+        var ordered = m.select().orderBy(Stock::getWarehouseId).desc().orderBy(Stock::getId).desc();
+        var head = ordered.seek(null, 2);
+        check(head.nextCursor().equals(List.of(1L, 12L)), "compound cursor");
+        check(ordered.seek(head.nextCursor(), 2).records().get(0).id == 11L, "compound cursor tail");
+        var mixed = m.select().orderBy(Stock::getWarehouseId).asc().orderBy(Stock::getId).desc();
+        check(mixed.seek(List.of(1L, 12L), 2).records().get(0).id == 11L, "mixed sort");
+        rejects(IllegalArgumentException.class, () -> m.select().orderBy(Stock::getCode).asc().seek(null, 2));
+        check(m.update().set(Stock::getFrozenQty).to(Stock::getAvailableQty).minus(Stock::getRevision)
+                .multiply(2).divide(2).greatest(1).least(8).coalesce(0)
+                .where(Stock::getId).eq(11L).executeOrThrow() == 1, "calculation");
+        var deduction = m.update().decrementIfEnough(Stock::getFrozenQty, 8)
+                .increment(Stock::getRevision, 1).where(Stock::getId).eq(11L).and(Stock::getRevision).eq(0);
+        check(deduction.executeOrThrow() == 1, "deduction");
+        rejects(IllegalStateException.class, deduction::executeOrThrow);
+        check(m.update().decrementIfEnough(Stock::getFrozenQty, 1).where(Stock::getId).eq(11L).execute() == 0, "no overdraft");
+        rejects(IllegalArgumentException.class, () -> m.update().decrementIfEnough(Stock::getFrozenQty, -1));
         var query = m.select(Stock::getId, Stock::getCode)
                 .where(Stock::getWarehouseId).eq(1L)
                 .and(q -> q.where(Stock::getCode).eq("A").or(Stock::getCode).eq("B"))

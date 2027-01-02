@@ -23,6 +23,13 @@ final class Batches {
         return total;
     }
 
+    static boolean positive(Object n) {
+        if (n instanceof java.math.BigDecimal decimal) return decimal.signum() > 0;
+        if (n instanceof java.math.BigInteger integer) return integer.signum() > 0;
+        return (n instanceof Integer || n instanceof Long || n instanceof Short || n instanceof Byte)
+                && ((Number) n).longValue() > 0;
+    }
+
     static void validate(Model model, List<?> rows, boolean insert) {
         Set<Object> ids = new HashSet<>();
         for (Object row : rows) {
@@ -38,7 +45,7 @@ final class Batches {
         return chunks(mapper, ids, 1, 0, chunk -> {
             Sql.Bind b = new Sql.Bind();
             return mapper.lessDelete(b.finish("DELETE FROM " + mapper.columnDialect().table(m.table)
-                    + " WHERE " + b.in(mapper.columnDialect(), m.id, chunk)));
+                    + " WHERE " + b.in(mapper.columnDialect(), m.id, chunk, mapper.sqlDialect())));
         });
     }
 }

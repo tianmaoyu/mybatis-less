@@ -1,7 +1,6 @@
 package io.github.tianmaoyu.less;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.*;
 import java.util.function.Function;
 
@@ -127,16 +126,9 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         var col = model.column(target);
         checkAssignment(col);
         col.check(amount);
-        if (!positive(amount)) throw new IllegalArgumentException("Expected positive increment for " + col.name());
+        if (!Batches.positive(amount)) throw new IllegalArgumentException("Expected positive increment for " + col.name());
         fixedIncrements.put(col, amount);
         return this;
-    }
-
-    private static boolean positive(Object n) {
-        if (n instanceof BigDecimal decimal) return decimal.signum() > 0;
-        if (n instanceof BigInteger integer) return integer.signum() > 0;
-        return (n instanceof Integer || n instanceof Long || n instanceof Short || n instanceof Byte)
-                && ((Number) n).longValue() > 0;
     }
 
     // Run all extractors before the first write. Use the same value for a guard and its assignment.
@@ -160,7 +152,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
                 c.col.check(v);
                 if (c.op.isFilter()) {
                     if (v == null) throw new IllegalArgumentException("Missing row filter value for " + c.col.name());
-                } else if (c.op != Op.SET && !positive(v)) {
+                } else if (c.op != Op.SET && !Batches.positive(v)) {
                     throw new IllegalArgumentException("Expected positive integer or decimal for " + c.col.name());
                 }
                 values[i] = v;
@@ -176,6 +168,24 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return this;
     }
 
+    private boolean changed;
+    public BatchUpdateFrom<T, R> ifChanged() { changed = true; return this; }
+    public List<T> returning() { return returned(model.projection(dialect)); }
+    public <V> List<V> returning(Getter<T, V> field) {
+        return returned(model.column(field).select(dialect)).stream()
+                .map(row -> row == null ? null : field.apply(row)).toList();
+    }
+    private List<T> returned(String projection) {
+        String clause = statements.returning(projection);
+        var result = new ArrayList<T>();
+        run(false, sql -> {
+            var rows = statements.writeRows(mapper, sql.suffix(clause));
+            result.addAll(rows);
+            return rows.size();
+        });
+        return result;
+    }
+
     public long execute() { return run(false, mapper::lessUpdate); }
     public List<SqlPreview> preview() {
         List<SqlPreview> result = new ArrayList<>();
@@ -187,6 +197,7 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
     public long executeOrThrow() { return run(true, mapper::lessUpdate); }
 
     private long run(boolean strict, java.util.function.ToIntFunction<Sql> sink) {
+        checkComplete();
         if (rows.isEmpty()) return 0;
         if (keys.isEmpty()) throw new IllegalStateException("Missing ON for updateFrom");
         if (fixedIncrements.isEmpty() && changes.stream().allMatch(c -> c.op.isFilter())) throw new IllegalStateException("No columns to update");
@@ -199,13 +210,17 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         List<Row> data = snapshot();
         Sql.Bind fixed = new Sql.Bind();
         StringBuilder scope = new StringBuilder(additionalFilter(fixed));
+        StringJoiner fixedDifferences = new StringJoiner(" OR ");
         StringJoiner fixedSet = new StringJoiner(", ");
         for (var entry : fixedIncrements.entrySet()) {
             var col = entry.getKey();
             if (keys.containsKey(col)) throw new IllegalArgumentException("Cannot modify match key " + col.name());
             fill.checkEditable(col);
             String name = dialect.column(col.name());
-            fixedSet.add(name + " = " + name + " + " + fixed.add(entry.getValue()));
+            String sum = name + " + " + fixed.add(entry.getValue());
+            fixedSet.add(name + " = " + sum);
+            if (changed && changes.stream().noneMatch(c -> c.col == col && c.op == Op.EQ))
+                fixedDifferences.add(statements.changed(name, sum));
             scope.append(" AND ").append(name).append(" IS NOT NULL");
         }
         String guards = scope.toString();
@@ -214,17 +229,19 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             fixedSet.add(dialect.column(c.name()) + " = " + fixed.add(v));
         });
         var strategy = statements.valuesStrategy();
-        int fixedCount = fixed.size();
+        int fixedCount = Sql.placeholders(guards) + Sql.placeholders(fixedSet.toString())
+                + Sql.placeholders(fixedDifferences.toString());
         int perRow = keys.size() + changes.size();
         if (arrays != null) {
             fixedCount += perRow;
             perRow = 0;
         } else if (strategy == null) {
             perRow = keys.size();
-            for (var c : changes) perRow += (keys.size() + 1) * (c.op == Op.GUARDED_SUBTRACT ? 2 : 1);
+            for (var c : changes) perRow += (keys.size() + 1)
+                    * (1 + (c.op == Op.GUARDED_SUBTRACT ? 1 : 0) + (changed && !c.op.isFilter() ? 1 : 0));
         }
         return Batches.chunks(mapper, data, perRow, fixedCount, chunk -> {
-            Sql sql = render(chunk, fixed.copy(), guards, fixedSet.toString(), strategy);
+            Sql sql = render(chunk, fixed.copy(), guards, fixedSet.toString(), fixedDifferences.toString(), strategy);
             int count = sink.applyAsInt(sql);
             if (strict && count >= 0 && count != chunk.size())
                 throw new BatchCountMismatchException(chunk.size(), count);
@@ -282,10 +299,12 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
         return new Source(strategy.from(tuples.toString(), alias, aliases), match.toString(), operands);
     }
 
-    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String fixedSet, SqlDialect.Values strategy) {
+    private Sql render(List<Row> chunk, Sql.Bind b, String scope, String fixedSet, String fixedDiff, SqlDialect.Values strategy) {
         Source source = strategy == null && arrays == null ? null : values(chunk, b, strategy);
         StringJoiner set = new StringJoiner(", ");
         StringBuilder guards = new StringBuilder();
+        StringJoiner differences = new StringJoiner(" OR ");
+        if (!fixedDiff.isEmpty()) differences.add(fixedDiff);
         for (int i = 0; i < changes.size(); i++) {
             var change = changes.get(i);
             String name = dialect.column(change.col.name());
@@ -293,16 +312,26 @@ public sealed class BatchUpdateFrom<T, R> extends Where<T, BatchUpdateFrom<T, R>
             switch (change.op) {
                 case EQ, NE, GT, GE, LT, LE -> guards.append(" AND ").append(name)
                         .append(change.op.comparison).append(operand(source, chunk, i, b, "NULL"));
-                case SET -> set.add(lhs + operand(source, chunk, i, b, name));
+                case SET -> {
+                    String expr = operand(source, chunk, i, b, name);
+                    set.add(lhs + expr);
+                    if (changed) differences.add(statements.changed(name, expr));
+                }
                 case ADD, SUBTRACT, GUARDED_SUBTRACT -> {
                     String sign = change.op == Op.ADD ? " + " : " - ";
-                    set.add(lhs + name + sign + operand(source, chunk, i, b, "0"));
+                    String expr = name + sign + operand(source, chunk, i, b, "0");
+                    set.add(lhs + expr);
+                    if (changed) differences.add(statements.changed(name, expr));
                     guards.append(" AND ").append(name);
                     if (change.op == Op.GUARDED_SUBTRACT)
                         guards.append(" >= ").append(operand(source, chunk, i, b, "NULL"));
                     else guards.append(" IS NOT NULL");
                 }
             }
+        }
+        if (changed) {
+            if (differences.length() == 0) throw new IllegalStateException("ifChanged requires a business assignment");
+            guards.append(" AND (").append(differences).append(")");
         }
         if (!fixedSet.isEmpty()) set.add(fixedSet);
         String predicate;

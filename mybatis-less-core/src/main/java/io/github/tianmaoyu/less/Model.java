@@ -14,8 +14,12 @@ final class Model {
             try { return field.get(entity); }
             catch (IllegalAccessException e) { throw new IllegalStateException(e); }
         }
+        Class<?> type() { return MethodType.methodType(field.getType()).wrap().returnType(); }
+        void requireSameType(Col other) {
+            if (type() != other.type()) throw new IllegalArgumentException("Mismatched columns " + name + " and " + other.name);
+        }
         void check(Object value) {
-            Class<?> type = MethodType.methodType(field.getType()).wrap().returnType();
+            Class<?> type = type();
             if (value != null && !type.isInstance(value))
                 throw new IllegalArgumentException(name + " expects " + type.getName());
         }
@@ -43,7 +47,9 @@ final class Model {
     final boolean generated;
     private final Map<String, Col> properties = new LinkedHashMap<>();
 
+    private final String plainProjection;
     String projection(ColumnDialect dialect) {
+        if (dialect == ColumnDialect.STANDARD || dialect.unquotedProjection()) return plainProjection;
         return columns.stream().map(c -> c.select(dialect)).collect(Collectors.joining(", "));
     }
 
@@ -88,6 +94,7 @@ final class Model {
             throw new IllegalArgumentException("Expected one id or @Id on " + entity);
         generated = id.field().isAnnotationPresent(Id.class) && id.field().getAnnotation(Id.class).generated();
         columns = List.copyOf(properties.values());
+        plainProjection = columns.stream().map(c -> c.select(ColumnDialect.STANDARD)).collect(Collectors.joining(", "));
     }
 
     Object key(Object row, boolean insert) {
@@ -99,7 +106,22 @@ final class Model {
         return value;
     }
 
+    // Lambda classes are scoped to the calling class loader. Never hold an application instance.
+    private final ClassValue<java.util.concurrent.atomic.AtomicReference<Col>> cache = new ClassValue<>() {
+        @Override protected java.util.concurrent.atomic.AtomicReference<Col> computeValue(Class<?> type) {
+            return new java.util.concurrent.atomic.AtomicReference<>();
+        }
+    };
     Col column(Getter<?, ?> getter) {
+        var slot = cache.get(getter.getClass());
+        Col cached = slot.get();
+        if (cached != null) return cached;
+        Col col = resolve(getter);
+        slot.set(col);
+        return col;
+    }
+
+    private Col resolve(Getter<?, ?> getter) {
         try {
             Method replace = getter.getClass().getDeclaredMethod("writeReplace");
             replace.setAccessible(true);

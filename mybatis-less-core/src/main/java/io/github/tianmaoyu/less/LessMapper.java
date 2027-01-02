@@ -12,6 +12,7 @@ public interface LessMapper<T, ID> {
 
     default Query<T> select() { return new Query<>(this); }
     default Query<T> query() { return select(); }
+    default <V> PathQuery<T, V> select(ColumnDialect.Path<T, V> path) { return new PathQuery<>(this, path); }
     default <V> ColumnQuery<T, V> select(Getter<T, V> field) { return new ColumnQuery<>(this, field); }
     @SuppressWarnings("unchecked")
     default Query<T> select(Getter<T, ?> first, Getter<T, ?> second, Getter<T, ?>... rest) {
@@ -37,7 +38,7 @@ public interface LessMapper<T, ID> {
         ColumnDialect dialect = columnDialect();
         Sql.Bind b = new Sql.Bind();
         return lessRows(b.finish("SELECT " + m.projection(dialect) + " FROM " + dialect.table(m.table)
-                + " WHERE " + b.in(dialect, m.id, ids)));
+                + " WHERE " + b.in(dialect, m.id, ids, sqlDialect())));
     }
 
     default int insert(T row) { return Math.toIntExact(insertBatch(List.of(row))); }
@@ -62,6 +63,17 @@ public interface LessMapper<T, ID> {
     // Internal mapped statements. Keep these names distinct from application methods.
     @SelectProvider(Sql.class)
     List<T> lessRows(@Param("s") Sql sql);
+
+    // Never satisfy a locking query from MyBatis' session or second-level cache.
+    @SelectProvider(value = Sql.class, affectData = true)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<T> lessLockedRows(@Param("s") Sql sql);
+
+    @SelectProvider(Sql.class)
+    List<Map<String, Object>> lessGroups(@Param("s") Sql sql);
+
+    @SelectProvider(Sql.class)
+    List<String> lessText(@Param("s") Sql sql);
 
     @SelectProvider(Sql.class)
     long lessCount(@Param("s") Sql sql);

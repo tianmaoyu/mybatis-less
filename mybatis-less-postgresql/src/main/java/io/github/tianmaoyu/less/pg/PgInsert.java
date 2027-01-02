@@ -18,6 +18,13 @@ public final class PgInsert<T> extends Insert<T> {
     private Action action;
     private Getter<T, ? extends Number> newer;
     private boolean changed;
+    private SqlDialect.Unnest arrays;
+
+    public PgInsert<T> unnest() {
+        arrays = mapper.sqlDialect().unnest(mapper.columnDialect());
+        return this;
+    }
+    @Override protected SqlDialect.Unnest insertArrays() { return arrays; }
     private Condition<?> pending;
 
     PgInsert(PgMapper<T, ?> mapper, Getter<T, ?>[] fields) {

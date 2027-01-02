@@ -73,6 +73,45 @@ class PgStatementsTest {
         return row;
     }
 
+    @Test void largeMembershipAndArrayInsertsUseOneBindPerColumn() throws Exception {
+        try (var session = fixture()) {
+            var m = session.getMapper(Jobs.class);
+            List<Long> ids = java.util.stream.LongStream.rangeClosed(1, 30001).boxed().toList();
+            var q = m.select().where(Job::getId).in(ids);
+            assertTrue(q.preview().sql().contains("= ANY(?)"));
+            assertEquals(1, q.preview().parameters().size());
+            assertEquals(4, q.count());
+            assertEquals(4, m.findByIds(ids).size());
+            assertEquals(0, m.select().where(Job::getId).notIn(ids).count());
+            var rows = List.of(job(1,"Box",1,11,0), job(5,null,1,2,0), job(6,"J",3,1,0));
+            var upsert = m.insertInto().values(rows).unnest().onConflict(Job::getId)
+                    .doUpdate(Job::getQty).increment(Job::getRevision, 1).where(Job::getRevision).eqExcluded();
+            assertEquals(2, upsert.preview().size());
+            assertTrue(upsert.preview().get(0).sql().contains("SELECT * FROM UNNEST"));
+            assertEquals(3, upsert.returning().size());
+            assertEquals(11, m.findById(1L).orElseThrow().qty.intValue());
+            assertEquals(2, upsert.execute());
+            assertNull(m.findById(5L).orElseThrow().code);
+        }
+    }
+
+    @Test void changedBatchReturnsOnlyActualChangesAndSkipsAudit() throws Exception {
+        try (var session = fixture()) {
+            var m = session.getMapper(Jobs.class);
+            var rows = List.of(job(1,"Box",1,8,0), job(2,"Y",1,7,0), job(3,"Z",2,6,0));
+            var write = m.update(rows).set(Job::getQty).increment(Job::getRevision, 1)
+                    .where(Job::getRevision).eq(Job::getRevision).ifChanged();
+            assertEquals(Set.of(2L,3L), new HashSet<>(write.returning(Job::getId)));
+            assertNull(m.findById(1L).orElseThrow().updateTime);
+            assertTrue(write.unnest().returning().isEmpty());
+            assertEquals(1, m.findById(2L).orElseThrow().revision.intValue());
+            assertThrows(IllegalStateException.class, () -> m.delete().limit(2).execute());
+            assertThrows(IllegalStateException.class, () -> m.delete().where(Job::getQty).gt(0).skipLocked().execute());
+            assertEquals(2, m.delete().where(Job::getQty).gt(0).orderBy(Job::getId).desc().limit(2).execute());
+            assertEquals(2, m.select().count());
+        }
+    }
+
     @Test void upsertCombinesReplacementAdditionAndStoredRowFiltersAcrossChunks() throws Exception {
         try (SqlSession session = fixture()) {
             Jobs m = session.getMapper(Jobs.class);
@@ -386,6 +425,11 @@ class PgStatementsTest {
                     }
                     Jobs a = first.getMapper(Jobs.class), b = second.getMapper(Jobs.class);
                     assertEquals(1L, a.select().where(Job::getId).eq(1L).forUpdate().one().orElseThrow().id.longValue());
+                    var claimed = b.update().set(Job::getRevision, 1).where(Job::getRevision).eq(0)
+                            .orderBy(Job::getId).asc().limit(1).skipLocked().returning(Job::getId);
+                    assertEquals(List.of(2L), claimed);
+                    assertEquals(List.of(3L), a.update().set(Job::getRevision, 1)
+                            .where(Job::getId).gt(1L).orderBy(Job::getId).asc().limit(1).skipLocked().returning(Job::getId));
                     var take = b.select().orderBy(Job::getId).asc().limit(1).forUpdate().skipLocked();
                     assertEquals(2L, take.list().get(0).id.longValue());
                     first.rollback();

@@ -131,6 +131,7 @@ public final class StockCases {
         rejects(IllegalArgumentException.class, () -> m.update().set(Stock::getDbValue, 12).where(Stock::getId).eq(101L).execute());
         rejects(IllegalArgumentException.class, () -> m.updateBatchById(rows).columns(Stock::getCreateName).execute());
         rejects(IllegalArgumentException.class, () -> m.updateBatchById(List.of(a, b, a)).columns(Stock::getCode).execute());
+        check(ticks.get() == 0, "rejected writes must not invoke audit suppliers");
         check(m.update().decrement(Stock::getAvailableQty, 3).where(Stock::getId).eq(101L)
                 .and(Stock::getAvailableQty).ge(3).execute() == 1, "guarded deduction");
         Stock updated = m.findById(101L).orElseThrow();

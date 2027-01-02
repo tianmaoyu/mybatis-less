@@ -33,6 +33,9 @@ class PgStatementsTest {
         @Override default FillRules fillRules() { return FillRules.audit(() -> 51L, () -> "Ada"); }
         @Override default int batchSize() { return 2; }
     }
+    public interface BulkJobs extends Jobs {
+        @Override default int batchSize() { return 500; }
+    }
     private static final String TABLE = "less_job (id bigint PRIMARY KEY, code text, warehouse int, qty int,"
             + "revision int DEFAULT 0, update_id bigint, update_time timestamp, UNIQUE (warehouse,code))";
     private static final String DATA = "INSERT INTO less_job(id,code,warehouse,qty) VALUES"
@@ -47,6 +50,7 @@ class PgStatementsTest {
     private SqlSession session(Connection conn) throws SQLException {
         var cfg = new Configuration(new Environment("pg", new JdbcTransactionFactory(), new UnpooledDataSource()));
         cfg.addMapper(Jobs.class);
+        cfg.addMapper(BulkJobs.class);
         conn.setAutoCommit(false);
         return new SqlSessionFactoryBuilder().build(cfg).openSession(conn);
     }
@@ -71,6 +75,36 @@ class PgStatementsTest {
         row.qty = qty;
         row.revision = revision;
         return row;
+    }
+
+    @Test void compareValuesAndUnnestOnSameRows() throws Exception {
+        try (var session = fixture()) {
+            var m = session.getMapper(BulkJobs.class);
+            var rows = java.util.stream.IntStream.range(10, 5010)
+                    .mapToObj(i -> job(i, "item" + i, 1, i, 0)).toList();
+            var values = m.insertInto().values(rows);
+            var arrays = m.insertInto().values(rows).unnest();
+            assertEquals(2500, values.preview().get(0).parameters().size());
+            assertEquals(5, arrays.preview().get(0).parameters().size());
+            long[][] timings = new long[2][10];
+            for (int i = -2; i < 10; i++) {
+                for (int pass = 0; pass < 2; pass++) {
+                    int mode = (i + pass) & 1;
+                    long start = System.nanoTime();
+                    assertEquals(rows.size(), (mode == 0 ? values : arrays).execute());
+                    long elapsed = System.nanoTime() - start;
+                    assertEquals(5004, m.select().count());
+                    session.rollback();
+                    if (i >= 0) timings[mode][i] = elapsed;
+                }
+            }
+            for (int mode = 0; mode < 2; mode++) {
+                var samples = timings[mode];
+                Arrays.sort(samples);
+                System.out.printf(Locale.ROOT, "LESS_BENCH pg %s rows=5000 chunk=500 runs=10 median_ms=%.2f max_ms=%.2f%n",
+                        mode == 0 ? "values" : "unnest", (samples[4] + samples[5]) / 2e6, samples[9] / 1e6);
+            }
+        }
     }
 
     @Test void largeMembershipAndArrayInsertsUseOneBindPerColumn() throws Exception {

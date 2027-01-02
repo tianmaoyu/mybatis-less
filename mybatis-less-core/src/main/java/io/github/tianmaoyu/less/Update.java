@@ -196,7 +196,8 @@ public final class Update<T, ID> extends Write<T, Update<T, ID>> {
         });
 
         if (ifChanged) guards.append(differences);
+        String where = writeFilter(b, guards.toString());
         fill.updateValues().forEach((c, v) -> set.add(dialect.column(c.name()) + " = " + b.add(v)));
-        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + writeFilter(b, guards.toString()));
+        return b.finish("UPDATE " + dialect.table(model.table) + " SET " + set + where);
     }
 }

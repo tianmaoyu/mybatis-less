@@ -48,7 +48,9 @@ class PgJsonTest {
         public List<Supplier> getSuppliers() { return suppliers; }
     }
     public record Quality(String status, int level) {}
-    public record Supplier(String name) {}
+    public record Supplier(String name, String supplierCode) {
+        public Supplier(String name) { this(name, null); }
+    }
 
     private static final PgJson JSON = new PgJson(new JacksonCodec(new ObjectMapper()
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
@@ -164,6 +166,97 @@ class PgJsonTest {
         assertThrows(IllegalStateException.class, () -> m.update().patch(paint).execute());
         assertThrows(IllegalStateException.class, () -> m.update().jsonb(Material::getAttrs,
                 j -> j.set(Attrs::getColor, "red")).execute());
+    }
+
+    @Test void arrayQueriesAndEditsPreserveOrderAndSkipNoOps() throws Exception {
+        try (SqlSession session = fixture()) {
+            Materials m = session.getMapper(Materials.class);
+            var empty = sample("empty", 0);
+            empty.tags = List.of();
+            var absent = sample("null", 1);
+            absent.tags = null;
+            m.insert(List.of(new Material(1, sample("red", 10)), new Material(2, empty),
+                    new Material(3, absent), new Material(4, null)));
+            assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.size(Attrs::getTags).ge(3)
+                    .containsAny(Attrs::getTags, List.of("Z", "A"))
+                    .containsAll(Attrs::getTags, List.of("B", "A"))).count());
+            assertEquals(1, m.select().where(tags.isEmpty()).count());
+            assertEquals(1, m.select().where(tags.size()).eq(3).count());
+            assertEquals(0, m.select().where(tags.containsAll(List.of("A", "Z"))).count());
+            assertEquals(0, m.update().patch(attrs.appendIfAbsent(Attrs::getTags, "A")).byId(1L).execute());
+            assertNull(m.findById(1L).orElseThrow().updateTime);
+            assertEquals(1, m.update().jsonb(Material::getAttrs, j -> j.prepend(Attrs::getTags, "X")).byId(1L).execute());
+            assertEquals(1, m.update().patch(attrs.removeAt(Attrs::getTags, 1)).byId(1L).execute());
+            assertEquals(1, m.update().set(tags, tags.appendAll(List.of("Y", "Z"))).byId(1L).execute());
+            assertEquals(List.of("X", "B", "A", "Y", "Z"), m.findById(1L).orElseThrow().attrs.tags);
+            assertEquals(1, m.update().patch(attrs.appendIfAbsent(Attrs::getTags, "A"))
+                    .where(Material::getId).ge(1L).ifChanged().execute());
+            assertEquals(List.of("A"), m.findById(2L).orElseThrow().attrs.tags);
+            assertEquals(0, m.update().patch(attrs.removeAt(Attrs::getTags, 20))
+                    .where(Material::getId).ge(1L).ifChanged().execute());
+            assertNull(m.findById(3L).orElseThrow().updateId);
+            assertNull(m.findById(4L).orElseThrow().updateTime);
+            session.rollback();
+        }
+    }
+
+    @Test void objectArrayPredicatesApplyToOneElementAndKeepUnknownFields() throws Exception {
+        try (SqlSession session = fixture(); Statement sql = session.getConnection().createStatement()) {
+            Materials m = session.getMapper(Materials.class);
+            sql.execute("""
+                    INSERT INTO less_doc(id,attrs) VALUES
+                    (1,'{"suppliers":[{"supplier_code":"A","name":"one","extra":7},
+                     {"supplier_code":"B","name":"two"},{"supplier_code":"A","name":"three"},{"name":"no code"}]}'),
+                    (2,'{"suppliers":[]}'), (3,'{"suppliers":null}'), (4,'{}'), (5,'{"suppliers":"wrong"}')
+                    """);
+            var array = attrs.get(Attrs::getSuppliers);
+            assertEquals(0, m.select().where(array.anyMatch(s -> s.get(Supplier::supplierCode).eq("A")
+                    .and(Supplier::name).eq("two"))).count());
+            assertEquals(1, m.select().jsonb(Material::getAttrs, j -> j.anyMatch(Attrs::getSuppliers,
+                    s -> s.get(Supplier::supplierCode).eq("B"))).count());
+            String special = "O'Reilly";
+            var write = m.update().jsonb(Material::getAttrs, j -> j.update(Attrs::getSuppliers, s -> s
+                    .set(Supplier::name, special).where(Supplier::supplierCode).eq("A")))
+                    .where(Material::getId).ge(1L).ifChanged();
+            assertFalse(write.preview().sql().contains(special));
+            assertFalse(write.preview().sql().contains("supplier_code"));
+            assertEquals(1, write.execute());
+            assertEquals(0, write.execute());
+            var saved = m.findById(1L).orElseThrow();
+            assertEquals(List.of(special, "two", special, "no code"), saved.attrs.suppliers.stream().map(Supplier::name).toList());
+            assertEquals(88L, saved.updateId.longValue());
+            try (var rs = sql.executeQuery("SELECT attrs #>> '{suppliers,0,extra}' FROM less_doc WHERE id=1")) {
+                assertTrue(rs.next());
+                assertEquals("7", rs.getString(1));
+            }
+            var remove = m.update().patch(attrs.removeIf(Attrs::getSuppliers, s -> s
+                    .get(Supplier::supplierCode).eq("A"))).where(Material::getId).ge(1L);
+            assertEquals(1, remove.execute());
+            assertEquals(0, remove.execute());
+            assertEquals(List.of("two", "no code"), m.findById(1L).orElseThrow().attrs.suppliers
+                    .stream().map(Supplier::name).toList());
+            assertEquals(0, m.select().where(Material::getId).gt(1L).and(Material::getCode).isNotNull().count());
+            try (var rs = sql.executeQuery("SELECT count(*) FROM less_doc WHERE id>1 AND update_time IS NOT NULL")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1));
+            }
+            session.rollback();
+        }
+    }
+
+    @Test void arrayOperationsRejectMissingConditionsAndInvalidInput() {
+        var m = previewMapper();
+        assertThrows(IllegalArgumentException.class, () -> tags.removeAt(-1));
+        assertThrows(IllegalArgumentException.class, () -> attrs.appendAll(Attrs::getTags, List.of()));
+        assertThrows(IllegalArgumentException.class, () -> tags.containsAny(List.of()));
+        assertThrows(IllegalArgumentException.class, () -> attrs.removeIf(Attrs::getSuppliers, s -> {}));
+        assertThrows(IllegalArgumentException.class, () -> attrs.anyMatch(Attrs::getSuppliers, s -> s.get(Supplier::name)));
+        assertThrows(IllegalArgumentException.class, () -> attrs.update(Attrs::getSuppliers, s -> s.set(Supplier::name, "x")));
+        assertThrows(IllegalArgumentException.class, () -> attrs.update(Attrs::getSuppliers, s -> s.where(Supplier::name).eq("a")));
+        assertThrows(IllegalArgumentException.class, () -> m.update().patch(attrs.update(Attrs::getSuppliers,
+                s -> s.set(Supplier::name, "x").set(Supplier::name, "y").where(Supplier::name).eq("a"))).byId(1L).preview());
+        assertThrows(IllegalArgumentException.class, () -> m.update().patch(attrs.appendAll(Attrs::getTags, List.of("a")))
+                .set(tags.at(0), "b").byId(1L).preview());
     }
 
     @Test void mixedJsonEditsAndQueryCallbackRoundTrip() throws Exception {

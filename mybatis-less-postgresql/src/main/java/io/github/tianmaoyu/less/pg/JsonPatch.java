@@ -1,5 +1,6 @@
 package io.github.tianmaoyu.less.pg;
 
+import io.github.tianmaoyu.less.ArrayField;
 import io.github.tianmaoyu.less.ColumnDialect.Column;
 import io.github.tianmaoyu.less.ColumnDialect.Patch;
 import java.util.*;
@@ -36,7 +37,10 @@ final class JsonPatch {
         }
 
         String replacement;
-        if (value instanceof JsonPath.Edit<?> edit) {
+        if (value instanceof ArrayField.Edit<?> edit) {
+            if (!(path instanceof JsonPath.ArrayPath<?, ?> array)) throw new IllegalArgumentException("Expected array path");
+            replacement = new JsonArraySql(dialect, column, array, current).edit(edit, guards);
+        } else if (value instanceof JsonPath.Edit<?> edit) {
             if (edit.op() == JsonPath.Op.DELETE) {
                 if (keys.isEmpty() || path.parts.get(keys.size() - 1) instanceof Integer)
                     throw new IllegalArgumentException("Delete a property, not the root or an array position");
@@ -72,17 +76,7 @@ final class JsonPatch {
             requireType(object, "object");
             return "(" + current + " || " + object + ")";
         }
-        if (!(path instanceof JsonPath.ArrayPath<?, ?>)) throw new IllegalArgumentException("Expected array path");
-        requireType(current, "array");
-        if (edit.op() == JsonPath.Op.APPEND)
-            return "(" + current + " || " + dialect.jsonValue(column, List.of(edit.value())) + ")";
-        String item = dialect.jsonValue(column, edit.value());
-        // PostgreSQL can evaluate WHERE terms in any order. Never expand a non-array.
-        guards.add("CASE WHEN jsonb_typeof(" + current + ") = 'array' THEN EXISTS "
-                + "(SELECT 1 FROM jsonb_array_elements(" + current + ") AS j(val) WHERE j.val = " + item + ") ELSE false END");
-        return "(SELECT COALESCE(jsonb_agg(j.val ORDER BY j.pos), '[]'::jsonb) FROM jsonb_array_elements("
-                + "CASE WHEN jsonb_typeof(" + current + ") = 'array' THEN " + current + " ELSE '[]'::jsonb END"
-                + ") WITH ORDINALITY AS j(val, pos) WHERE j.val <> " + item + ")";
+        throw new IllegalArgumentException("Unknown JSON edit");
     }
 
     Patch result() { return new Patch(expression, List.copyOf(guards)); }

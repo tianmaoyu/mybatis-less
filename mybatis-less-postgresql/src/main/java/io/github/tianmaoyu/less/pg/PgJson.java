@@ -103,7 +103,14 @@ public final class PgJson implements ColumnDialect {
         return SCALARS.get(type);
     }
 
+    private JsonArraySql arraySql(Column column, Path<?, ?> path) {
+        if (!(checked(column, path) instanceof JsonPath.ArrayPath<?, ?> array))
+            throw new IllegalArgumentException("Expected JSON array");
+        return new JsonArraySql(this, column, array, jsonAt(column, keys(column, array)));
+    }
+
     @Override public String read(Column column, Path<?, ?> path) {
+        if (path instanceof ArrayField.Size<?> size) return arraySql(column, size.path()).size();
         var p = checked(column, path);
         var keys = keys(column, p);
         String cast = SCALARS.get(boxed(p));
@@ -113,19 +120,23 @@ public final class PgJson implements ColumnDialect {
     }
 
     @Override public String argument(Column column, Path<?, ?> path, Object value) {
+        if (path instanceof ArrayField.Size<?>) {
+            if (!(value instanceof Integer)) throw new IllegalArgumentException("Expected integer array size");
+            return column.parameter(value);
+        }
         var p = checked(column, path);
         validate(p, value);
         return SCALARS.containsKey(boxed(p)) ? column.parameter(value) : jsonValue(column, value);
     }
 
     @Override public String test(Column column, Predicate<?> predicate) {
+        if (predicate instanceof ArrayField.Test<?> array) return arraySql(column, array.path()).test(array);
         if (!(predicate instanceof JsonPath.Test<?> test)) throw new IllegalArgumentException("Unknown JSON condition");
         String expr = jsonAt(column, keys(column, checked(column, test.path())));
         return switch (test.op()) {
             case EXISTS -> expr + " IS NOT NULL";
             case MISSING -> expr + " IS NULL";
             case JSON_NULL -> expr + " = 'null'::jsonb";
-            case CONTAINS -> expr + " @> " + jsonValue(column, List.of(test.value()));
         };
     }
 
@@ -133,7 +144,7 @@ public final class PgJson implements ColumnDialect {
         var patch = new JsonPatch(column, this);
         for (Change change : changes) {
             var p = checked(column, change.path());
-            if (!(change.value() instanceof JsonPath.Edit<?>)) validate(p, change.value());
+            if (!(change.value() instanceof JsonPath.Edit<?> || change.value() instanceof ArrayField.Edit<?>)) validate(p, change.value());
             patch.apply(p, keys(column, p), change.value());
         }
         return patch.result();

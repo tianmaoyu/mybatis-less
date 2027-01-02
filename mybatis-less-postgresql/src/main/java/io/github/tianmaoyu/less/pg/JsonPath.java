@@ -8,9 +8,9 @@ import java.util.*;
 /** Immutable getter path. SQL names are resolved later with the mapper's codec. */
 public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPath.ArrayPath {
     @FunctionalInterface public interface ListGetter<A, E> extends Getter<A, List<E>> {}
-    enum Op { NULL, DELETE, APPEND, REMOVE, MERGE, INCREMENT, DECREMENT }
+    enum Op { NULL, DELETE, MERGE, INCREMENT, DECREMENT }
     record Edit<V>(Op op, Object value) implements ColumnDialect.Edit<V> {}
-    enum Check { EXISTS, MISSING, JSON_NULL, CONTAINS }
+    enum Check { EXISTS, MISSING, JSON_NULL }
     record Test<T>(JsonPath<T, ?> path, Check op, Object value) implements ColumnDialect.Predicate<T> {}
 
     private final Getter<T, ?> root;
@@ -83,19 +83,8 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
         var path = get(field);
         return new Operation<>(path, path.merge(object));
     }
-    private <E> ArrayPath<T, E> array(Getter<V, List<E>> field) {
+    @Override public <E> ArrayPath<T, E> array(Getter<V, List<E>> field) {
         return new ArrayPath<>(this, child(field));
-    }
-    @Override public <E> ColumnDialect.Predicate<T> contains(Getter<V, List<E>> field, E item) {
-        return array(field).contains(item);
-    }
-    @Override public <E> Operation<T> append(Getter<V, List<E>> field, E item) {
-        var path = array(field);
-        return new Operation<>(path, path.append(item));
-    }
-    @Override public <E> Operation<T> remove(Getter<V, List<E>> field, E item) {
-        var path = array(field);
-        return new Operation<>(path, path.remove(item));
     }
     @Override public <N extends Number> Operation<T> increment(Getter<V, N> field, N amount) {
         return new Operation<>(get(field), new Edit<>(Op.INCREMENT, Objects.requireNonNull(amount)));
@@ -104,7 +93,7 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
         return new Operation<>(get(field), new Edit<>(Op.DECREMENT, Objects.requireNonNull(amount)));
     }
 
-    public static final class ArrayPath<T, E> extends JsonPath<T, List<E>> {
+    public static final class ArrayPath<T, E> extends JsonPath<T, List<E>> implements ArrayField.ObjectsPath<T, E> {
         private final Class<?> element;
         private ArrayPath(JsonPath<T, ?> parent, Method getter) {
             super(parent, getter, getter.getReturnType());
@@ -117,10 +106,14 @@ public sealed class JsonPath<T, V> implements JsonDocument<T, V> permits JsonPat
             if (index < 0) throw new IllegalArgumentException("Negative array index");
             return new JsonPath<>(this, index, element);
         }
-        public ColumnDialect.Predicate<T> contains(E item) {
-            return new Test<>(this, Check.CONTAINS, Objects.requireNonNull(item));
+        @Override public ArrayPath<T, E> path() { return this; }
+        String property(JsonCodec codec, Getter<?, ?> ref, Object value) {
+            Method method = getter(ref);
+            if (!method.getDeclaringClass().isAssignableFrom(element))
+                throw new IllegalArgumentException("Getter does not belong to array element " + element);
+            var type = java.lang.invoke.MethodType.methodType(method.getReturnType()).wrap().returnType();
+            if (!type.isInstance(value)) throw new IllegalArgumentException("Expected " + type);
+            return codec.property(element, method);
         }
-        public ColumnDialect.Edit<List<E>> append(E item) { return new Edit<>(Op.APPEND, Objects.requireNonNull(item)); }
-        public ColumnDialect.Edit<List<E>> remove(E item) { return new Edit<>(Op.REMOVE, Objects.requireNonNull(item)); }
     }
 }

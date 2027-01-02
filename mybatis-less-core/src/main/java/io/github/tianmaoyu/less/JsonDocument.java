@@ -9,8 +9,22 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
     ColumnDialect.Predicate<T> exists();
     ColumnDialect.Predicate<T> missing();
     ColumnDialect.Predicate<T> isJsonNull();
-    <E> ColumnDialect.Predicate<T> contains(Getter<D, List<E>> field, E item);
+    <E> ArrayField.ObjectsPath<T, E> array(Getter<D, List<E>> field);
+    default <E> ColumnDialect.Path<T, Integer> size(Getter<D, List<E>> field) { return array(field).size(); }
+    default <E> ColumnDialect.Predicate<T> isEmpty(Getter<D, List<E>> field) { return array(field).isEmpty(); }
 
+    default <E> ColumnDialect.Predicate<T> contains(Getter<D, List<E>> field, E value) {
+        return array(field).contains(value);
+    }
+    default <E> ColumnDialect.Predicate<T> containsAny(Getter<D, List<E>> field, Collection<? extends E> value) {
+        return array(field).containsAny(value);
+    }
+    default <E> ColumnDialect.Predicate<T> containsAll(Getter<D, List<E>> field, Collection<? extends E> value) {
+        return array(field).containsAll(value);
+    }
+    default <E> ColumnDialect.Predicate<T> anyMatch(Getter<D, List<E>> field, Consumer<ElementCriteria.Match<E>> value) {
+        return array(field).anyMatch(value);
+    }
     /** A reusable edit bound to its entity and document path. */
     record Operation<T>(ColumnDialect.Path<T, ?> path, Object value) {
         public Operation {
@@ -23,8 +37,38 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
     Operation<T> setNull(Getter<D, ?> field);
     Operation<T> delete(Getter<D, ?> field);
     <V> Operation<T> merge(Getter<D, V> field, V object);
-    <E> Operation<T> append(Getter<D, List<E>> field, E item);
-    <E> Operation<T> remove(Getter<D, List<E>> field, E item);
+    default <E> Operation<T> append(Getter<D, List<E>> field, E value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.append(value));
+    }
+    default <E> Operation<T> prepend(Getter<D, List<E>> field, E value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.prepend(value));
+    }
+    default <E> Operation<T> appendAll(Getter<D, List<E>> field, Collection<? extends E> value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.appendAll(value));
+    }
+    default <E> Operation<T> appendIfAbsent(Getter<D, List<E>> field, E value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.appendIfAbsent(value));
+    }
+    default <E> Operation<T> remove(Getter<D, List<E>> field, E value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.remove(value));
+    }
+    default <E> Operation<T> removeAt(Getter<D, List<E>> field, int value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.removeAt(value));
+    }
+    default <E> Operation<T> update(Getter<D, List<E>> field, Consumer<ElementCriteria.Update<E>> value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.update(value));
+    }
+    default <E> Operation<T> removeIf(Getter<D, List<E>> field, Consumer<ElementCriteria.Match<E>> value) {
+        var array = array(field);
+        return new Operation<>(array.path(), array.removeIf(value));
+    }
     <N extends Number> Operation<T> increment(Getter<D, N> field, N amount);
     <N extends Number> Operation<T> decrement(Getter<D, N> field, N amount);
 
@@ -48,8 +92,30 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
         public Editor<T, D> setNull(Getter<D, ?> field) { return add(path.setNull(field)); }
         public Editor<T, D> delete(Getter<D, ?> field) { return add(path.delete(field)); }
         public <V> Editor<T, D> merge(Getter<D, V> field, V object) { return add(path.merge(field, object)); }
-        public <E> Editor<T, D> append(Getter<D, List<E>> field, E item) { return add(path.append(field, item)); }
-        public <E> Editor<T, D> remove(Getter<D, List<E>> field, E item) { return add(path.remove(field, item)); }
+        public <E> Editor<T, D> append(Getter<D, List<E>> field, E value) {
+            return add(path.append(field, value));
+        }
+        public <E> Editor<T, D> prepend(Getter<D, List<E>> field, E value) {
+            return add(path.prepend(field, value));
+        }
+        public <E> Editor<T, D> appendAll(Getter<D, List<E>> field, Collection<? extends E> value) {
+            return add(path.appendAll(field, value));
+        }
+        public <E> Editor<T, D> appendIfAbsent(Getter<D, List<E>> field, E value) {
+            return add(path.appendIfAbsent(field, value));
+        }
+        public <E> Editor<T, D> remove(Getter<D, List<E>> field, E value) {
+            return add(path.remove(field, value));
+        }
+        public <E> Editor<T, D> removeAt(Getter<D, List<E>> field, int value) {
+            return add(path.removeAt(field, value));
+        }
+        public <E> Editor<T, D> update(Getter<D, List<E>> field, Consumer<ElementCriteria.Update<E>> value) {
+            return add(path.update(field, value));
+        }
+        public <E> Editor<T, D> removeIf(Getter<D, List<E>> field, Consumer<ElementCriteria.Match<E>> value) {
+            return add(path.removeIf(field, value));
+        }
         public <N extends Number> Editor<T, D> increment(Getter<D, N> field, N amount) {
             return add(path.increment(field, amount));
         }
@@ -71,8 +137,13 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
             if (!populated || pending != null) throw new IllegalArgumentException("Empty or incomplete JSONB filter");
         }
         public <V> Comparison<V> get(Getter<D, V> field) {
+            return compare(path.get(field));
+        }
+        public <E> Comparison<Integer> size(Getter<D, List<E>> field) { return compare(path.size(field)); }
+        public <E> Filter<T, D> isEmpty(Getter<D, List<E>> field) { return test(path.isEmpty(field)); }
+        private <V> Comparison<V> compare(ColumnDialect.Path<T, V> field) {
             if (pending != null) throw new IllegalStateException("Missing comparison");
-            var step = new Comparison<>(path.get(field));
+            var step = new Comparison<>(field);
             pending = step;
             return step;
         }
@@ -89,11 +160,21 @@ public interface JsonDocument<T, D> extends ColumnDialect.Path<T, D> {
         public Filter<T, D> exists(Getter<D, ?> field) { return test(path.get(field).exists()); }
         public Filter<T, D> missing(Getter<D, ?> field) { return test(path.get(field).missing()); }
         public Filter<T, D> isJsonNull(Getter<D, ?> field) { return test(path.get(field).isJsonNull()); }
-        public <E> Filter<T, D> contains(Getter<D, List<E>> field, E item) { return test(path.contains(field, item)); }
-
+        public <E> Filter<T, D> contains(Getter<D, List<E>> field, E value) {
+            return test(path.contains(field, value));
+        }
+        public <E> Filter<T, D> containsAny(Getter<D, List<E>> field, Collection<? extends E> value) {
+            return test(path.containsAny(field, value));
+        }
+        public <E> Filter<T, D> containsAll(Getter<D, List<E>> field, Collection<? extends E> value) {
+            return test(path.containsAll(field, value));
+        }
+        public <E> Filter<T, D> anyMatch(Getter<D, List<E>> field, Consumer<ElementCriteria.Match<E>> value) {
+            return test(path.anyMatch(field, value));
+        }
         public final class Comparison<V> {
-            private final JsonDocument<T, V> field;
-            private Comparison(JsonDocument<T, V> field) { this.field = field; }
+            private final ColumnDialect.Path<T, V> field;
+            private Comparison(ColumnDialect.Path<T, V> field) { this.field = field; }
             private Filter<T, D> compare(Consumer<Where<T, Where.Group<T>>.Step<V>> comparison) {
                 if (pending != this) throw new IllegalStateException("Comparison already completed");
                 comparison.accept(group.where(field));

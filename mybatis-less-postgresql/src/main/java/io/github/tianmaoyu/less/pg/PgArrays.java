@@ -21,7 +21,7 @@ public final class PgArrays {
             var existing = registry.getTypeHandler(type, JdbcType.ARRAY);
             if (existing instanceof PgArrayTypeHandler) continue;
             if (existing != null) throw new IllegalArgumentException("Existing array handler for " + type);
-            registry.register(type, JdbcType.ARRAY, new PgArrayTypeHandler());
+            registry.register(type, JdbcType.ARRAY, PgArrayTypeHandler.class);
         }
     }
 

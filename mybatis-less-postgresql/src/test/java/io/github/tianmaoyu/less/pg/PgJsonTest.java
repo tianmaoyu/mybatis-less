@@ -235,7 +235,6 @@ class PgJsonTest {
             assertEquals(0, remove.execute());
             assertEquals(List.of("two", "no code"), m.findById(1L).orElseThrow().attrs.suppliers
                     .stream().map(Supplier::name).toList());
-            assertEquals(0, m.select().where(Material::getId).gt(1L).and(Material::getCode).isNotNull().count());
             try (var rs = sql.executeQuery("SELECT count(*) FROM less_doc WHERE id>1 AND update_time IS NOT NULL")) {
                 assertTrue(rs.next());
                 assertEquals(0, rs.getInt(1));

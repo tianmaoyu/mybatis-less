@@ -411,7 +411,7 @@ public class Material {
 public record MaterialAttrs(String color, BigDecimal weight, Quality quality,
                             List<String> tags, List<Supplier> suppliers) {}
 public record Quality(String status, int level) {}
-public record Supplier(String name) {}
+public record Supplier(String code, String name) {}
 
 public interface MaterialMapper extends PgMapper<Material, Long> {}
 ```
@@ -509,6 +509,76 @@ mapper.select().where(supplier).eq("供应商A").list();
 - 默认编解码器读取时忽略未知属性。使用 Spring Boot 项目已有的 Jackson 2 ObjectMapper 时，创建 `PgJson pg = new PgJson(new JacksonCodec(objectMapper))`，用 `pg.register(configuration, Material.class)` 注册，并在公共 PgMapper 的 `columnDialect()` 返回同一个 pg 实例。也可实现 `JsonCodec`。配置按数据源隔离。
 
 完整的 JavaBean、record、审计和事务示例见 [PgJsonTest](mybatis-less-postgresql/src/test/java/io/github/tianmaoyu/less/pg/PgJsonTest.java)。
+
+### JSONB 数组
+
+对象内的数组声明为 `List<E>`。查询和修改都可以使用 getter 或 record 访问器。例子中的 `MaterialAttrs.tags` 为字符串列表，`suppliers` 为供应商列表。
+
+```java
+var docs = PgJson.jsonb(Material::getAttrs);
+var list = mapper.select()
+    .jsonb(Material::getAttrs, j -> j
+        .containsAny(MaterialAttrs::tags, List.of("汽车", "新能源"))
+        .size(MaterialAttrs::tags).ge(2)
+        .anyMatch(MaterialAttrs::suppliers, s -> s
+            .get(Supplier::code).eq("S001").and(Supplier::name).eq("供应商A")))
+    .list();
+
+// 两个条件必须由同一个供应商满足。可复用的路径也支持这些查询。
+var tagsPath = docs.get(MaterialAttrs::tags);
+var both = mapper.select().where(tagsPath.containsAll(List.of("汽车", "新能源"))).list();
+var empty = mapper.select().where(tagsPath.isEmpty()).list();
+```
+
+```java
+// 同一条 UPDATE 可以编辑多个互不重叠的路径。
+mapper.update()
+    .patch(docs.appendIfAbsent(MaterialAttrs::tags, "新能源"))
+    .jsonb(Material::getAttrs, j -> j.update(MaterialAttrs::suppliers, s -> s
+        .set(Supplier::name, "新供应商").where(Supplier::code).eq("S001")))
+    .byId(100L).ifChanged().execute();
+
+mapper.update().patch(docs.removeIf(MaterialAttrs::suppliers,
+    s -> s.get(Supplier::code).eq("S002"))).byId(100L).execute();
+```
+
+- 对象数组的 `anyMatch`、`update`、`removeIf` 对单个元素的直接属性做比较，条件之间为 AND，支持 `eq/ne/gt/ge/lt/le`。缺少属性或 JSON 类型不同的元素不会命中。禁止空条件和未完成的比较，`update` 至少需要一次 `set`。
+- 修改和删除作用于所有匹配的元素。保留顺序及未指定的属性，在数据库中完成。返回的影响行数按表记录计算。
+- **同一条 UPDATE 的所有保护条件都要成立**。例如上面的第一条语句，标签已经存在或供应商没有匹配项时，整行都会跳过，审计字段也保持不变。两项互相独立时，请分开执行。
+- 数组查询还可以写成 `where(tagsPath.size()).gt(0)`。数组修改既可以用 `patch(docs.removeAt(MaterialAttrs::tags, 0))`，也可以用 `jsonb(Material::getAttrs, j -> j.removeAt(MaterialAttrs::tags, 0))`。
+
+### PostgreSQL 原生数组
+
+使用 `PgMapper`，在 MyBatis 配置中按实际类型注册一次映射。原生数组操作不需要 Jackson。示例假定实体 `Item` 有 `String[] tags` 和 `Long[] zones`，对应 `text[]` 和 `bigint[]`。
+
+```java
+PgArrays.register(configuration, String[].class, Long[].class);
+
+var selected = itemMapper.select()
+    .array(Item::getTags).contains("汽车")
+    .array(Item::getZones).containsAny(List.of(7L, 8L))
+    .array(Item::getTags).size().ge(2)
+    .list();
+
+var result = itemMapper.update()
+    .array(Item::getTags).appendIfAbsent("新能源")
+    .array(Item::getZones).appendAll(List.of(9L, 10L))
+    .byId(100L).returningOne();
+```
+
+仅支持默认下界为 1 的一维 PostgreSQL 数组，Java 端使用引用类型数组。可注册的元素类型为 String、Long、Integer、Short、Boolean、UUID、BigDecimal、Float 和 Double。每列一次局部修改，整列赋值使用 `set(Item::getTags, new String[]{"汽车"})`。多维、基本类型数组及批量 UNNEST 内嵌数组不在此接口的支持范围内。
+
+#### 两类数组的共同操作
+
+| 方法 | 行为 |
+|---|---|
+| `contains`、`containsAny`、`containsAll` | 包含指定元素、任意候选或全部候选。后两者接收非空集合 |
+| `size`、`isEmpty` | 比较数组长度、判断空数组。NULL 和缺失路径不算空数组 |
+| `append`、`prepend`、`appendAll` | 尾部追加、头部插入、按顺序追加非空集合 |
+| `appendIfAbsent` | 已有相等元素时跳过整行，不改审计字段 |
+| `remove`、`removeAt` | 删除所有相等元素、按从 0 开始的下标删除一个元素。负数报错，越界或未命中时跳过整行 |
+
+局部修改要求已有数组，SQL NULL、缺失路径、JSON null 或非数组值会跳过整行。单元素参数和批量输入元素均不接受 null。已有数组内的 null 会随其他元素保留。
 
 ## MySQL 专用扩展
 
